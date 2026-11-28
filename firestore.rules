@@ -75,6 +75,11 @@ service cloud.firestore {
     function myWhoName() {
       return get(/databases/$(database)/documents/who/$(request.auth.uid)).data.name.lower();
     }
+    // a logged-in player whose name is on this line of the list (an organizer may have added him by hand)
+    function isMyLineByName(id) {
+      return hasPhone() && exists(/databases/$(database)/documents/who/$(request.auth.uid))
+        && myWhoName() == get(/databases/$(database)/documents/signups/$(id)).data.name.lower();
+    }
     function isPrevPayer() {
       return request.auth != null && (prevPay().payer.uid == request.auth.uid
         || (hasPhone() && exists(/databases/$(database)/documents/who/$(request.auth.uid))
@@ -120,8 +125,11 @@ service cloud.firestore {
     match /payments/{d} {
       allow read: if true;
       allow write: if isAdmin();
+      // any player on the list: signed up himself, or added by an organizer and logged in under that name
       allow create, update: if request.auth != null && d == 'current' 
-        && exists(/databases/$(database)/documents/signups/$(request.auth.uid))
+        && (exists(/databases/$(database)/documents/signups/$(request.auth.uid))
+            || (hasPhone() && exists(/databases/$(database)/documents/who/$(request.auth.uid))
+                && (request.resource.data.get('payer', null) == null || request.resource.data.payer.name.lower() == myWhoName())))
         && request.resource.data.keys().hasOnly(['payer', 'link', 'price', 'at', 'paid', 'remindAt'])
         && (resource == null || resource.data.get('payer', null) == null
             || resource.data.payer.uid == request.auth.uid)
@@ -137,11 +145,11 @@ service cloud.firestore {
         && request.resource.data.m in ['bit', 'cash', 'admin', 'payer']
         && (get(/databases/$(database)/documents/signups/$(id)).data.uid == request.auth.uid
             || get(/databases/$(database)/documents/payments/current).data.payer.uid == request.auth.uid
-            || isPayerByName());
+            || isPayerByName() || isMyLineByName(id));
       allow delete: if request.auth != null
         && (get(/databases/$(database)/documents/signups/$(id)).data.uid == request.auth.uid
             || get(/databases/$(database)/documents/payments/current).data.payer.uid == request.auth.uid
-            || isPayerByName());
+            || isPayerByName() || isMyLineByName(id));
     }
     // results: the organizer edits freely; any player may record mini-game wins
     // for tonight's teams (only once teams are set, and without touching the MVP)

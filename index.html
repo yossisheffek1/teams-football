@@ -664,6 +664,12 @@ function dismissPromo(id){ S.promoted=S.promoted.filter(p=>p.id!==id); lsSet("pr
 
 // ---------- player actions ----------
 function mySignup(){ return S.signups.find(s=>s.uid && s.uid===S.uid && s.id===S.uid); }
+// my line on the list: my own sign-up, or – for a logged-in player an organizer added by hand – the line with my name
+function myListEntry(){
+  const own=mySignup(); if(own) return own;
+  const me=norm(lsGet("myName")); if(!loggedIn() || !me) return null;
+  return S.signups.find(s=>!s.guestOf && norm(s.name)===me) || null;
+}
 async function selfRegister(name){
   name = clean(name);
   if(!name){ toast("כתוב את השם שלך"); return; }
@@ -874,7 +880,7 @@ async function setMark(id, m){
 }
 function togglePaid(id){ payMark(id) ? setMark(id,null) : setMark(id,"admin"); }
 async function startPayment(){
-  const me=mySignup();
+  const me=myListEntry();
   if(!S.isAdmin && !(me && activeList().includes(me))){ toast("רק מי שברשימה יכול לעדכן תשלום"); return; }
   const link=String(S.draft.payLink2 ?? S.cfg.payLink ?? "").trim().slice(0,200);
   const price=Math.max(0, Math.round(Number(S.draft.payPrice ?? payPrice())||0));
@@ -2213,7 +2219,7 @@ function payStatusList(canEdit){
   }));
 }
 function payCard(){
-  const act=activeList(), me=mySignup(), inGame=me && act.includes(me), g=myGuest(), guestIn=g && act.includes(g);
+  const act=activeList(), me=myListEntry(), inGame=me && act.includes(me), g=myGuest(), guestIn=g && act.includes(g);
   const price=payPrice();
   // no payment request yet
   if(!payActive()){
