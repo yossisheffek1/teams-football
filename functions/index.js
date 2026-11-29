@@ -390,6 +390,28 @@ exports.onPaymentChange = onDocumentWritten("payments/current", async (event) =>
   }
 });
 
+// an organizer (or whoever paid for the pitch) reminds one player who hasn't paid yet
+exports.remindPlayer = onCall(async (req) => {
+  if (!req.auth) throw new HttpsError("unauthenticated", "sign in first");
+  const p = await db.doc("payments/current").get();
+  const pay = p.exists ? p.data() : null;
+  if (!pay || !pay.payer) throw new HttpsError("failed-precondition", "no payment request");
+  const isPayer = pay.payer.uid === req.auth.uid;
+  if (!isPayer && !(await isOrganizer(req))) throw new HttpsError("permission-denied", "organizers only");
+  const id = String((req.data && req.data.id) || "");
+  const su = id && await db.doc(`signups/${id}`).get();
+  if (!su || !su.exists) throw new HttpsError("not-found", "not on the list");
+  if ((await db.doc(`payMarks/${id}`).get()).exists) return { sent: 0, paid: true };
+  const player = { id, ...su.data() };
+  const cfg = await getConfig();
+  const price = Number(pay.price) || Number(cfg.price) || 0;
+  const toks = (await playerTokens([player])).filter((t) => t.uid !== pay.payer.uid);
+  await sendAll(toks.map((t) => ({ ...t,
+    title: "⏰ תזכורת תשלום לכדורגל",
+    body: `${player.name}, עוד לא סימנת ששילמת ${price}₪ ל${pay.payer.name}` })));
+  return { sent: toks.length };
+});
+
 // a player marked that he paid -> tell the person who paid for the pitch
 exports.onPayMark = onDocumentWritten("payMarks/{id}", async (event) => {
   const b = event.data.before && event.data.before.data();

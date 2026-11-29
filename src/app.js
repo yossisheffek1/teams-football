@@ -505,6 +505,17 @@ async function cancelPayment(){
   batch.set(paidRef,{paid:[]});
   await run(()=>batch.commit(),"בקשת התשלום בוטלה");
 }
+// remind one player (organizer or the payer): a notification only to him
+async function remindOne(s){
+  S.reminding={...(S.reminding||{}),[s.id]:true}; render();
+  try{
+    const r=await httpsCallable(fns,"remindPlayer")({id:s.id}), d=(r&&r.data)||{};
+    if(d.paid) toast(`${s.name} כבר סומן ששילם`);
+    else if(d.sent){ S.reminded={...(S.reminded||{}),[s.id]:true}; toast(`🔔 נשלחה תזכורת ל${s.name}`); }
+    else toast(`ל${s.name} אין התראות פעילות. שלח לו בוואטסאפ`);
+  }catch(e){ console.warn("remind",e); toast("לא הצלחתי לשלוח תזכורת"); }
+  finally{ if(S.reminding) delete S.reminding[s.id]; render(); }
+}
 async function remindUnpaid(){
   await run(()=>updateDoc(paidRef,{remindAt:Date.now()}),"📣 נשלחה תזכורת למי שלא שילם");
 }
@@ -1822,6 +1833,7 @@ function payStatusList(canEdit){
     return h("div",{class:"payrow"+(mk?" ok":"")},
       h("span",{class:"pn"},s.name),
       h("span",{class:"ps"}, mk ? `${PAY_ICON[mk.m]||"✅"} ${PAY_TXT[mk.m]||"שילם"}` : "⏳ עוד לא"),
+      canEdit && !isPayer && !mk ? h("button",{class:"ic bell",title:"שלח לו תזכורת",disabled:!!(S.reminding&&S.reminding[s.id]),onclick:()=>remindOne(s)},(S.reminded||{})[s.id]?"✓":"🔔") : null,
       canEdit && !isPayer ? h("button",{class:mk?"ic x":"btn ghost paymark",title:mk?"בטל סימון":"סמן ששילם",onclick:()=>setMark(s.id, mk?null:"admin")}, mk?"↩":"✔ שילם") : h("span",{style:"width:32px"}));
   }));
 }
@@ -1851,7 +1863,7 @@ function payCard(){
     return h("div",{class:"card paycard"},
       h("h2",null, iAmPayer()?"🏟️ אתה שילמת על המגרש":`🏟️ ${payer.name} שילם על המגרש`, h("span",{class:"count"},`${n}/${act.length} שילמו`)),
       h("div",{class:"hint"},`${price}₪ לשחקן · נאסף ${n*price}₪ מתוך ${act.length*price}₪`),
-      h("div",{class:"hint",style:"margin-top:4px"},"מישהו העביר ושכח לסמן? לחץ ״✔ שילם״ ליד השם שלו."),
+      h("div",{class:"hint",style:"margin-top:4px"},"מישהו העביר ושכח לסמן? לחץ ״✔ שילם״ ליד השם שלו. 🔔 שולח תזכורת רק לו."),
       payStatusList(true),
       n<act.length ? h("div",{class:"share",style:"margin-top:10px"},
         h("button",{class:"btn",onclick:remindUnpaid},"📣 תזכורת בהתראה"),
