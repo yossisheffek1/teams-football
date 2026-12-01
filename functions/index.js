@@ -639,7 +639,8 @@ async function nameByPhone(phone) {
   return o ? o.data().name : "";
 }
 exports.identify = onCall(async (req) => {
-  const phone = normPhoneIL(req.auth && req.auth.token && req.auth.token.phone_number);
+  // a phone verified by SMS, or one the owner approved for an extra device (claim "vphone")
+  const phone = normPhoneIL(req.auth && req.auth.token && (req.auth.token.phone_number || req.auth.token.vphone));
   if (!phone) throw new HttpsError("unauthenticated", "no verified phone");
   const uid = req.auth.uid;
   let name = "";
@@ -788,13 +789,13 @@ exports.approveLogin = onCall(async (req) => {
     try { await getAuth().updateUser(uid, { phoneNumber: e164 }); }
     catch (e) {
       if (!String(e.code || "").includes("phone-number-already-exists")) throw e;
-      // the number already has an account (the player logged in once on another device):
-      // that account's sign-ups and votes move here, and the number moves to this device
+      // the number is already logged in on another device / app (e.g. the home-screen icon vs. Safari).
+      // Don't take it away from there: this device gets the same verified phone as a claim, so both stay logged in.
       const other = await getAuth().getUserByPhoneNumber(e164);
       if ((other.providerData || []).some((p) => p.providerId !== "phone")) throw new HttpsError("failed-precondition", "this phone is on an organizer's account");
-      await moveAccount(other.uid, uid);
-      await getAuth().deleteUser(other.uid);
-      await getAuth().updateUser(uid, { phoneNumber: e164 });
+      await getAuth().setCustomUserClaims(uid, { ...(user.customClaims || {}), vphone: phone });
+      const ow = await db.doc(`who/${other.uid}`).get();
+      if (ow.exists && ow.data().name) R.name = ow.data().name;   // same player, same name
     }
   }
   let name = "";

@@ -56,7 +56,8 @@ service cloud.firestore {
     }
     // phone login: only players who verified a phone by SMS (or organizers) sign up, vote and rate
     function hasPhone() {
-      return request.auth != null && ('phone_number' in request.auth.token);
+      // verified by SMS, or approved by the owner for an extra device of the same player ("vphone")
+      return request.auth != null && (('phone_number' in request.auth.token) || ('vphone' in request.auth.token));
     }
     function loginOk() {
       return isAdmin() || hasPhone();

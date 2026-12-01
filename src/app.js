@@ -209,6 +209,8 @@ async function checkAdmin(user){
 onAuthStateChanged(auth, async user=>{
   if(!user){ try{ await signInAnonymously(auth); }catch(e){ fail(e); } return; }
   const first=!S.uid; S.uid = user.uid; S.authPhone = user.phoneNumber || null;
+  // a device the organizer approved while the same phone is logged in elsewhere carries it as a claim
+  if(!S.authPhone) S.authPhone = await approvedPhone(user);
   if(S.authPhone && !lsGet("myName")) identifyMe();
   listenMyLoginRequest();
   getDoc(doc(db,"who",user.uid)).then(d=>{ const n=d.exists()&&d.data().name; if(n && n!==lsGet("myName")){ lsSet("myName",n); render(); } }).catch(()=>{});
@@ -1593,6 +1595,9 @@ function namePicker(onPick){
 // ---------- login without SMS: ask the main organizer to approve this device ----------
 // For players whose number Google blocks (error -39). The owner gets a notification and approves;
 // the server then puts the phone on this device's account, exactly as if the SMS code was typed.
+async function approvedPhone(user){
+  try{ const t=await user.getIdTokenResult(); const v=t && t.claims && t.claims.vphone; return v ? "+"+v : null; }catch(_){ return null; }
+}
 let myReqUnsub=null;
 function listenMyLoginRequest(){
   if(myReqUnsub){ myReqUnsub(); myReqUnsub=null; }
@@ -1609,7 +1614,7 @@ async function finishApproved(){
   try{
     await auth.currentUser.reload();
     await auth.currentUser.getIdToken(true);   // the new token carries the phone, so the rules let him in
-    S.authPhone = auth.currentUser.phoneNumber || null;
+    S.authPhone = auth.currentUser.phoneNumber || (await approvedPhone(auth.currentUser));
     if(!S.authPhone){ finishing=false; return; }
     lsSet("myPhone", normPhone(S.authPhone));
     const name = (await identifyMe()) || (S.myReq && S.myReq.name);
