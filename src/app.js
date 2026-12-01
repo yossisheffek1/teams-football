@@ -1526,7 +1526,12 @@ async function sendCode(){
     setTimeout(()=>{ const el=document.getElementById("f_code"); if(el) el.focus(); },50);
   }catch(e){
     console.warn("login",e); resetRecaptcha(); logLoginError("send", e, ph);
-    S.login={step:"phone", err:String((e&&(e.code||e.message))||"")}; toast(LOGIN_ERR[e&&e.code]||`לא הצלחתי לשלוח קוד (${String(e&&e.code||"").replace("auth/","")}). נסה שוב`); render();
+    const code=String((e&&(e.code||e.message))||"");
+    // Google blocks some numbers for days (error -39): don't let him keep trying, send him to the organizer's approval
+    if(code.includes("-39") || code.includes("too-many-requests") || code.includes("quota-exceeded")){
+      S.draft.reqPh = S.draft.loginPh ?? prettyPhone(ph); S.login={step:"ask", blocked:true}; render(); return;
+    }
+    S.login={step:"phone", err:code}; toast(LOGIN_ERR[e&&e.code]||`לא הצלחתי לשלוח קוד (${code.replace("auth/","")}). נסה שוב`); render();
   }
 }
 async function sendCodeSignIn(){
@@ -1638,7 +1643,10 @@ function loginRequestView(){
 function askApprovalView(){
   return h("div",{class:"card surv login"},
     h("h2",null,"🙋 כניסה באישור המארגן"),
-    h("div",{class:"hint"},"לא מגיע קוד SMS? המארגן יאשר אותך ידנית. כתוב את המספר שלך ולחץ על השם שלך – הבקשה תישלח אליו."),
+    S.login&&S.login.blocked
+      ? h("div",{class:"note"},"גוגל חוסמת כרגע שליחת קודים למספר שלך, ולפעמים זה נמשך כמה ימים. לא צריך לנסות שוב – המארגן יאשר אותך ידנית.")
+      : null,
+    h("div",{class:"hint"},"כתוב את המספר שלך ולחץ על השם שלך – הבקשה תישלח למארגן, וברגע שיאשר תתחבר אוטומטית."),
     h("div",{class:"addrow"},
       h("input",{id:"f_reqPh",type:"tel",inputmode:"tel",dir:"ltr",placeholder:"050-0000000",value:S.draft.reqPh ?? S.draft.loginPh ?? prettyPhone(lsGet("myPhone")),oninput:e=>{S.draft.reqPh=e.target.value;}})),
     namePicker(sendLoginRequest),
