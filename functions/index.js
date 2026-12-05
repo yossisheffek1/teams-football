@@ -772,8 +772,9 @@ async function isMainOwner(req) {
   const owner = await ownerEmail();
   return !!email && !!owner && email === owner;
 }
+// the phone this caller has proved: by SMS, or approved earlier for this device
+const callerPhone = (req) => normPhoneIL(req.auth && req.auth.token && (req.auth.token.phone_number || req.auth.token.vphone));
 exports.approveLogin = onCall(async (req) => {
-  if (!(await isMainOwner(req))) throw new HttpsError("permission-denied", "only the main organizer approves logins");
   const uid = String((req.data && req.data.uid) || "");
   if (!uid) throw new HttpsError("invalid-argument", "no uid");
   const rref = db.doc(`loginRequests/${uid}`);
@@ -781,6 +782,9 @@ exports.approveLogin = onCall(async (req) => {
   if (!r.exists) throw new HttpsError("not-found", "no request");
   const R = r.data();
   const phone = normPhoneIL(R.phone);
+  // the owner approves anyone; a player approves a request for his own number from a device where he is logged in
+  const self = !!req.auth && req.auth.uid !== uid && !!phone && callerPhone(req) === phone;
+  if (!self && !(await isMainOwner(req))) throw new HttpsError("permission-denied", "only the main organizer or the phone's owner approves");
   if (!/^\d{9,15}$/.test(phone)) throw new HttpsError("invalid-argument", "bad phone");
   const e164 = "+" + phone;
   const user = await getAuth().getUser(uid).catch(() => null);
@@ -818,5 +822,11 @@ exports.onLoginRequest = onDocumentWritten("loginRequests/{id}", async (event) =
   const ph = normPhoneIL(after.phone);
   const pretty = ph.startsWith("972") ? "0" + ph.slice(3) : ph;
   const msgs = toks.map((t) => ({ ...adminTarget(t, devs), title: "🔐 בקשת התחברות", body: `${after.name || "שחקן"} (${pretty}) לא מקבל קוד SMS ומבקש שתאשר אותו` }));
+  // the player himself, on devices where he is already logged in with this number (e.g. the home-screen icon)
+  const mine = await db.collection("phones").where("phone", "==", ph).get();
+  const uids = mine.docs.filter((d) => d.data().v && d.id !== event.params.id).map((d) => d.id);
+  const own = await tokensFor(uids);
+  const where = after.app === "icon" ? "מהאפליקציה במכשיר אחר" : "מהדפדפן (למשל מקישור בוואטסאפ)";
+  for (const t of own) msgs.push({ ...t, title: "🔐 אישור כניסה", body: `מישהו מבקש להתחבר בשמך ${where}. זה אתה? לחץ לאישור` });
   if (msgs.length) await deliver(msgs);
 });
