@@ -465,15 +465,11 @@ function balance(players, k, apart) {
   }
   return shuffle(teams).map((t) => t.map((p) => p.name).sort((x, y) => x.localeCompare(y, "he")));
 }
+// subs are balanced together with everyone (a team's strength = average of all its players incl. its sub),
+// then marked as subs again
 function buildOption(main, subs, k, apart) {
-  const r = new Map(main.concat(subs).map((p) => [p.name, p.gk && p.kv != null ? p.kv : p.r]));
-  const T = balance(main, k, apart).map((ps) => ({ players: ps, subs: [] }));
-  const sum = (t) => t.players.concat(t.subs).reduce((a, n) => a + (r.get(n) || DEF_RATING), 0);
-  subs.slice().sort((a, b) => b.r - a.r).forEach((p) => {
-    let best = 0;
-    T.forEach((t, i) => { const b = T[best]; if (t.subs.length < b.subs.length || (t.subs.length === b.subs.length && sum(t) < sum(b))) best = i; });
-    T[best].subs.push(p.name);
-  });
+  const subNames = new Set(subs.map((p) => norm(p.name)));
+  const T = balance(main.concat(subs), k, apart).map((ps) => ({ players: ps.filter((n) => !subNames.has(norm(n))), subs: ps.filter((n) => subNames.has(norm(n))) }));
   return { teams: T, gks: main.concat(subs).filter((p) => p.gk).map((p) => p.name) };
 }
 const canon = (opt) => opt.teams.map((t) => t.players.slice().sort().join("|")).sort().join("||");
