@@ -1919,6 +1919,41 @@ async function closePrevPay(){
   batch.delete(prevPayRef);
   await run(()=>batch.commit(),"התשלום משבוע שעבר נסגר");
 }
+// the list was reset before anyone asked for the pitch money: rebuild "last week's payment" from the saved week
+function lastWeekNoPay(){
+  if(!S.isAdmin || S.prevPay) return null;
+  const w=(S.weeks||[]).slice().sort((x,y)=>y.at-x.at)[0];
+  return w && !w.pay && (w.players||[]).length && Date.now()-w.at < 8*86400000 ? w : null;
+}
+function restorePayCard(){
+  const w=lastWeekNoPay(); if(!w) return null;
+  const d=S.draft, cur=S.pay&&S.pay.payer;
+  const payer=d.rpPayer ?? (cur && (w.players||[]).some(n=>norm(n)===norm(cur.name)) ? cur.name : null);
+  return asSection(h("div",{class:"card"},
+    h("h2",null,"↩️ שחזור תשלום מהשבוע שעבר"),
+    h("div",{class:"hint"},`הרשימה של ${fmtDate(w.date||w.at)} אופסה לפני שמישהו ביקש כסף על המגרש. שחזר את הבקשה וכולם יראו אותה כ"תשלום משבוע שעבר" – ותראה מי לא שילם.`),
+    h("div",{class:"sub-h"},"מי שילם על המגרש?"),
+    h("div",{class:"chips"},(w.players||[]).map(n=>h("button",{class:"chip"+(payer===n?" on":""),onclick:()=>{ d.rpPayer=n; render(); }},n))),
+    h("div",{class:"addrow",style:"margin-top:8px"},
+      h("input",{id:"f_rpPrice",type:"number",inputmode:"decimal",placeholder:"מחיר לשחקן",value:d.rpPrice ?? (payPrice()||""),oninput:e=>{ d.rpPrice=e.target.value; }}),
+      h("input",{id:"f_rpLink",type:"text",dir:"ltr",placeholder:"מספר / קישור לביט",value:d.rpLink ?? ((S.pay&&S.pay.link)||""),oninput:e=>{ d.rpLink=e.target.value; }})),
+    h("button",{class:"btn full",style:"margin-top:8px",disabled:!payer,onclick:()=>restoreLastWeekPay(w,payer)}, payer?`שחזר – ${payer} שילם`:"בחר מי שילם")), false);
+}
+async function restoreLastWeekPay(w, payerName){
+  const d=S.draft, price=Number(d.rpPrice ?? payPrice()) || 0, link=clean(d.rpLink ?? ((S.pay&&S.pay.link)||""));
+  if(!price){ toast("כתוב מחיר לשחקן"); return; }
+  const players={}; let payerId="";
+  (w.players||[]).forEach((n,i)=>{ const id=`w${w.at}_${i}`; players[id]={name:n, uid:""}; if(norm(n)===norm(payerName)) payerId=id; });
+  const uidOf=n=>{ const m=S.whoMap||{}; return Object.keys(m).find(u=>norm(m[u])===norm(n)) || ""; };
+  Object.values(players).forEach(x=>{ x.uid=uidOf(x.name); });
+  const batch=writeBatch(db);
+  batch.set(prevPayRef,{payer:{name:payerName, uid:uidOf(payerName), id:payerId}, link, price, at:Date.now(), players, weekAt:w.at});
+  Object.keys(S.prevMarks||{}).forEach(id=>batch.delete(doc(db,"prevMarks",id)));
+  // a payment request opened by mistake on the new, still empty list goes away
+  if(payActive() && !activeList().length){ batch.delete(paidRef); Object.keys(S.payMarks||{}).forEach(id=>batch.delete(doc(db,"payMarks",id))); }
+  ["rpPayer","rpPrice","rpLink"].forEach(k=>delete d[k]);
+  await run(()=>batch.commit(), "✔ התשלום של השבוע שעבר שוחזר");
+}
 function prevPayCard(){
   const P=S.prevPay; if(!P || !P.payer) return null;
   const rows=Object.entries(P.players||{}).map(([id,x])=>({id,...x})).filter(x=>x.id!==P.payer.id);
@@ -2062,6 +2097,7 @@ function viewList(){
       h("b",null,"⭐ מי ה-MVP של הערב?"), h("span",null, myMvpVote() ? `הצבעת ל${myMvpVote()} · לחץ לשינוי` : "לחץ כאן כדי להצביע")));
   out.push(myCard());
   out.push(prevPayCard());
+  out.push(restorePayCard());
   if(payActive()) out.push(payCard());   // an open payment request stays on top
   out.push(installCard());
   if(S.isAdmin){
