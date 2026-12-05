@@ -13,7 +13,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut, RecaptchaVerifier, linkWithPhoneNumber, signInWithPhoneNumber, PhoneAuthProvider, signInWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
-import { getFirestore, doc, collection, onSnapshot, setDoc, addDoc, deleteDoc, getDoc, updateDoc, serverTimestamp, query, orderBy, limit, writeBatch, runTransaction, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, collection, onSnapshot, setDoc, addDoc, deleteDoc, getDoc, updateDoc, serverTimestamp, query, orderBy, limit, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Web Push key from Firebase → Project settings → Cloud Messaging → Web Push certificates
 const VAPID_KEY = "BNFSlqmhear_HYeATMw44vdejYX5RTfxeVCk7DfbQvQqi3ccgjsMd4R2AvQrMT5ZqE_JeNSWzQgNpjLt8nmosnE";
@@ -213,7 +213,6 @@ onAuthStateChanged(auth, async user=>{
   if(!S.authPhone) S.authPhone = await approvedPhone(user);
   if(S.authPhone && !lsGet("myName")) identifyMe();
   listenMyLoginRequest();
-  listenRequestsForMyNumber();
   getDoc(doc(db,"who",user.uid)).then(d=>{ const n=d.exists()&&d.data().name; if(n && n!==lsGet("myName")){ lsSet("myName",n); render(); } }).catch(()=>{});
   if(first){ initPush(); }
   getDoc(doc(db,"surveyVotes",user.uid)).then(d=>{ S.myVote = d.exists()?d.data():null; render(); }).catch(()=>{});
@@ -1596,26 +1595,6 @@ function namePicker(onPick){
 // ---------- login without SMS: ask the main organizer to approve this device ----------
 // For players whose number Google blocks (error -39). The owner gets a notification and approves;
 // the server then puts the phone on this device's account, exactly as if the SMS code was typed.
-// requests to log in with my number from another device/app (e.g. a WhatsApp link opened in the browser):
-// I'm already logged in here, so I can approve it myself – no SMS, no organizer
-let forMeUnsub=null;
-function listenRequestsForMyNumber(){
-  if(forMeUnsub){ forMeUnsub(); forMeUnsub=null; }
-  const p=normPhone(S.authPhone); if(!p){ S.forMe=[]; return; }
-  forMeUnsub=onSnapshot(query(collection(db,"loginRequests"),where("p","==",p)), q=>{
-    S.forMe=q.docs.map(d=>({uid:d.id,...d.data()})).filter(x=>x.status==="pending" && x.uid!==S.uid); render();
-  }, e=>console.warn("forMe",e));
-}
-function selfApproveCard(){
-  const L=S.forMe||[]; if(!L.length || !loggedIn()) return null;
-  const r=L[0], busy=S.reqBusy&&S.reqBusy[r.uid];
-  return h("div",{class:"card surv login"},
-    h("h2",null,"🔐 מישהו מבקש להתחבר בשמך"),
-    h("div",{class:"hint"},`${r.app==="icon"?"מאפליקציה במכשיר אחר":"מדפדפן (למשל מקישור בוואטסאפ)"} · ${fmtTime(r.at)}. אם זה אתה – אשר, והוא יתחבר בלי קוד.`),
-    h("div",{class:"addrow"},
-      h("button",{class:"btn",disabled:!!busy,onclick:()=>approveLogin(r,true)},busy?"…":"כן, זה אני"),
-      h("button",{class:"btn ghost",onclick:()=>rejectLogin(r)},"זה לא אני")));
-}
 async function approvedPhone(user){
   try{ const t=await user.getIdTokenResult(); const v=t && t.claims && t.claims.vphone; return v ? "+"+v : null; }catch(_){ return null; }
 }
@@ -1649,7 +1628,7 @@ async function sendLoginRequest(name){
   const ph=normPhone(S.draft.reqPh ?? S.draft.loginPh ?? lsGet("myPhone"));
   if(!ph){ toast("כתוב את מספר הטלפון שלך"); return; }
   try{
-    await setDoc(doc(db,"loginRequests",S.uid),{name, phone:ph, p:normPhone(ph), at:Date.now(), app:isStandalone()?"icon":"browser", ua:navigator.userAgent.slice(0,200), status:"pending"});
+    await setDoc(doc(db,"loginRequests",S.uid),{name, phone:ph, at:Date.now(), app:isStandalone()?"icon":"browser", ua:navigator.userAgent.slice(0,200), status:"pending"});
     lsSet("myPhone",ph); S.login={step:"phone"}; toast("✔ הבקשה נשלחה למארגן"); render();
   }catch(e){ console.warn("loginRequest",e); toast("לא הצלחתי לשלוח את הבקשה. נסה שוב"); }
 }
@@ -1657,8 +1636,8 @@ async function cancelLoginRequest(){ try{ await deleteDoc(doc(db,"loginRequests"
 function loginRequestView(){
   const R=S.myReq;
   if(R && R.status==="pending") return h("div",{class:"card surv login"},
-    h("h2",null,"⏳ מחכה לאישור"),
-    h("div",{class:"hint"},`שלחת בקשה בשם ${R.name} (${prettyPhone(normPhone(R.phone))}). אם אתה כבר מחובר באפליקציה (באייקון) – פתח אותה ולחץ שם "כן, זה אני". אחרת המארגן יאשר. ברגע שיאשרו, תתחבר כאן אוטומטית.`),
+    h("h2",null,"⏳ מחכה לאישור המארגן"),
+    h("div",{class:"hint"},`שלחת בקשה בשם ${R.name} (${prettyPhone(normPhone(R.phone))}). ברגע שהמארגן יאשר, תתחבר כאן אוטומטית. אפשר לסגור את האפליקציה בינתיים.`),
     h("button",{class:"linkbtn muted",onclick:cancelLoginRequest},"ביטול הבקשה"));
   if(R && R.status==="no") return h("div",{class:"card surv login"},
     h("h2",null,"הבקשה לא אושרה"),
@@ -1668,11 +1647,11 @@ function loginRequestView(){
 }
 function askApprovalView(){
   return h("div",{class:"card surv login"},
-    h("h2",null,"🙋 כניסה בלי קוד"),
+    h("h2",null,"🙋 כניסה באישור המארגן"),
     S.login&&S.login.blocked
       ? h("div",{class:"note"},"גוגל חוסמת כרגע שליחת קודים למספר שלך, ולפעמים זה נמשך כמה ימים. לא צריך לנסות שוב – המארגן יאשר אותך ידנית.")
       : null,
-    h("div",{class:"hint"},"כתוב את המספר שלך ולחץ על השם שלך. אם אתה כבר מחובר באפליקציה (באייקון) – תאשר משם בעצמך. אחרת המארגן יאשר. אחרי האישור תתחבר כאן אוטומטית."),
+    h("div",{class:"hint"},"כתוב את המספר שלך ולחץ על השם שלך – הבקשה תישלח למארגן, וברגע שיאשר תתחבר אוטומטית."),
     h("div",{class:"addrow"},
       h("input",{id:"f_reqPh",type:"tel",inputmode:"tel",dir:"ltr",placeholder:"050-0000000",value:S.draft.reqPh ?? S.draft.loginPh ?? prettyPhone(lsGet("myPhone")),oninput:e=>{S.draft.reqPh=e.target.value;}})),
     namePicker(sendLoginRequest),
@@ -1689,9 +1668,9 @@ function loginRequestsCard(){
       h("button",{class:"btn",disabled:!!(S.reqBusy&&S.reqBusy[r.uid]),onclick:()=>approveLogin(r)},S.reqBusy&&S.reqBusy[r.uid]?"…":"אשר"),
       h("button",{class:"btn ghost",onclick:()=>rejectLogin(r)},"דחה"))));
 }
-async function approveLogin(r, self){
+async function approveLogin(r){
   S.reqBusy={...(S.reqBusy||{}),[r.uid]:true}; render();
-  try{ const res=await httpsCallable(fns,"approveLogin")({uid:r.uid}); toast(self ? "✔ אושר. המכשיר השני מתחבר עכשיו" : `✔ ${(res&&res.data&&res.data.name)||r.name} מחובר`); }
+  try{ const res=await httpsCallable(fns,"approveLogin")({uid:r.uid}); toast(`✔ ${(res&&res.data&&res.data.name)||r.name} מחובר`); }
   catch(e){
     console.warn("approve",e);
     const m=String(e&&e.message||"");
@@ -1725,7 +1704,7 @@ function loginCard(reason){
           h("input",{id:"f_loginPh",type:"tel",inputmode:"tel",autocomplete:"tel",dir:"ltr",placeholder:"050-0000000",value:S.draft.loginPh ?? prettyPhone(lsGet("myPhone")),oninput:e=>{S.draft.loginPh=e.target.value;},onkeydown:e=>{ if(e.key==="Enter") sendCode(); }}),
           h("button",{class:"btn",disabled:!!L.busy,onclick:sendCode},L.busy?"…":"שלח קוד")),
     L.err ? h("div",{class:"hint",style:"direction:ltr;text-align:left;font-size:11px;opacity:.7"},L.err) : null,
-    h("button",{class:"linkbtn",style:"display:block",onclick:()=>{ S.login={step:"ask"}; render(); }}, L.err ? "לא מצליח לקבל קוד? כניסה בלי קוד" : "כבר מחובר באייקון / לא מגיע קוד? כניסה בלי קוד"),
+    h("button",{class:"linkbtn",style:"display:block",onclick:()=>{ S.login={step:"ask"}; render(); }}, L.err ? "לא מצליח לקבל קוד? בקש מהמארגן לאשר אותך" : "לא מגיע קוד? כניסה באישור המארגן"),
     L.step!=="code" ? h("button",{class:"linkbtn muted",onclick:()=>{ S.loginLater=true; render(); }},"אחר כך") : null);
 }
 function loginNeededToast(){ toast("קודם התחבר עם הטלפון (למעלה)"); S.loginLater=false; S.tab="list"; render(); window.scrollTo({top:0,behavior:"smooth"}); }
@@ -1794,8 +1773,7 @@ function adminPhoneCard(){
 
 // the "who are you / log in" card at the top of the list (and of the teams tab during a vote)
 function whoCard(){
-  if(S.isAdmin) return [loginRequestsCard(), selfApproveCard(), S.admLinkLater ? null : adminPhoneCard()];
-  const mine=selfApproveCard(); if(mine) return mine;
+  if(S.isAdmin) return [loginRequestsCard(), S.admLinkLater ? null : adminPhoneCard()];
   if(!S.isAdmin && S.cfgLoaded && S.uid && !S.surveyOpenUI && (!loggedIn() || !lsGet("myName")) && !S.loginLater) return loginCard();
   return null;
 }

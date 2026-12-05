@@ -81,12 +81,6 @@ service cloud.firestore {
       return hasPhone() && exists(/databases/$(database)/documents/who/$(request.auth.uid))
         && myWhoName() == get(/databases/$(database)/documents/signups/$(id)).data.name.lower();
     }
-    // this request is for the number the signed-in person has proved (SMS, or an approved extra device)
-    function isMyNumber(d) {
-      return request.auth != null && d.get('p', '') != ''
-        && ((('phone_number' in request.auth.token) && d.p == request.auth.token.phone_number.replace('[+]', ''))
-            || (('vphone' in request.auth.token) && d.p == request.auth.token.vphone));
-    }
     function isPrevPayer() {
       return request.auth != null && (prevPay().payer.uid == request.auth.uid
         || (hasPhone() && exists(/databases/$(database)/documents/who/$(request.auth.uid))
@@ -201,12 +195,9 @@ service cloud.firestore {
     // "let me in without SMS": a player whose SMS codes are blocked asks the owner to approve this device.
     // The player writes only his own pending request; approving is done by the server (approveLogin).
     match /loginRequests/{id} {
-      // the player also sees (and can turn down) requests for his own number, on devices where he is logged in
-      allow read: if isOwner() || (request.auth != null && id == request.auth.uid) || isMyNumber(resource.data);
-      allow update: if isMyNumber(resource.data) && id != request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'no';
+      allow read: if isOwner() || (request.auth != null && id == request.auth.uid);
       allow create, update: if request.auth != null && id == request.auth.uid
-        && request.resource.data.keys().hasOnly(['name', 'phone', 'p', 'at', 'app', 'ua', 'status'])
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'at', 'app', 'ua', 'status'])
         && request.resource.data.status == 'pending'
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
         && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
