@@ -2209,7 +2209,10 @@ async function proxyVote(name, choice){
 }
 function proxyVoteBox(v){
   const voted=new Set(v.map(x=>norm(voteName(x))).filter(Boolean));
-  const left=S.signups.slice(0,S.cfg.capacity).filter(s=>!voted.has(norm(s.name))).map(s=>s.name);
+  // everyone in the teams – including subs who came from the waiting list – plus the list itself
+  const inTeams=(S.teams&&S.teams.options||[]).flatMap(o=>o.teams.flatMap(t=>(t.players||[]).concat(t.subs||[])));
+  const seen=new Set(), left=[];
+  for(const n of inTeams.concat(S.signups.slice(0,S.cfg.capacity).map(s=>s.name))){ const k=norm(n); if(!k||seen.has(k)||voted.has(k)) continue; seen.add(k); left.push(n); }
   if(!left.length) return null;
   const sel=S.proxyFor;
   return h("div",null,
