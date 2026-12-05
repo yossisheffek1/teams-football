@@ -2348,6 +2348,15 @@ async function restoreLastWeekPay(w, payerName){
   ["rpPayer","rpPrice","rpLink"].forEach(k=>delete d[k]);
   await run(()=>batch.commit(), "✔ התשלום של השבוע שעבר שוחזר");
 }
+// the organizer or the payer can fix where players pay (e.g. put the Bit link instead of a phone number)
+function prevLinkEdit(P){
+  const d=S.draft;
+  if(!d.plOpen) return h("button",{class:"linkbtn",style:"display:block",onclick:()=>{ d.plOpen=true; render(); }}, /^https?:\/\//i.test(P.link||"") ? "✏️ החלף קישור לתשלום" : "✏️ הוסף קישור לביט / פייבוקס");
+  return h("div",{class:"addrow",style:"margin-top:8px"},
+    h("input",{id:"f_prevLink",type:"url",dir:"ltr",placeholder:"https://www.bitpay.co.il/... או מספר טלפון",value:d.prevLink ?? (P.link||""),oninput:e=>{ d.prevLink=e.target.value; }}),
+    h("button",{class:"btn",onclick:async()=>{ const link=clean(d.prevLink ?? P.link ?? "");
+      if(await run(()=>updateDoc(prevPayRef,{link}),"✔ הקישור לתשלום עודכן")){ d.plOpen=false; delete d.prevLink; render(); } }},"שמור"));
+}
 function prevPayCard(){
   const P=S.prevPay; if(!P || !P.payer) return null;
   const rows=Object.entries(P.players||{}).map(([id,x])=>({id,...x})).filter(x=>x.id!==P.payer.id);
@@ -2372,6 +2381,7 @@ function prevPayCard(){
           h("span",{class:"ps"}, mk?`${PAY_ICON[mk.m]||"✅"} ${PAY_TXT[mk.m]||"שילם"}`:"⏳ עוד לא"),
           h("button",{class:mk?"ic x":"btn ghost paymark",onclick:()=>setPrevMark(x.id, mk?null:"admin")}, mk?"↩":"✔ שילם")); })),
       paid>=rows.length ? h("div",{class:"paid-ok",style:"margin-top:10px"},"🎉 כולם שילמו!") : null,
+      prevLinkEdit(P),
       h("button",{class:"linkbtn muted",onclick:closePrevPay}, paid>=rows.length?"סגור":"סגור את התשלום הזה"));
   }
   if(!open.length) return null;   // not on the list, or already paid: nothing to show

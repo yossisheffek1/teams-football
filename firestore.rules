@@ -110,6 +110,9 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
       allow delete: if isPrevPayer();
+      // the player who paid can fix the payment link
+      allow update: if isPrevPayer() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['link'])
+        && request.resource.data.link is string && request.resource.data.link.size() <= 300;
     }
     match /prevMarks/{id} {
       allow read: if true;
