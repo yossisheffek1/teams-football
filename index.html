@@ -670,7 +670,7 @@ function mySignup(){ return S.signups.find(s=>s.uid && s.uid===S.uid && s.id===S
 // my line on the list: my own sign-up, or – for a logged-in player an organizer added by hand – the line with my name
 function myListEntry(){
   const own=mySignup(); if(own) return own;
-  const me=norm(lsGet("myName")); if(!loggedIn() || !me) return null;
+  const me=norm(lsGet("myName")); if(!(loggedIn()||S.isAdmin) || !me) return null;
   return S.signups.find(s=>!s.guestOf && norm(s.name)===me) || null;
 }
 async function selfRegister(name){
@@ -2295,11 +2295,11 @@ function payCard(){
 
 // ---------- last week's payment, still open after a new list started ----------
 const prevMark = id => (S.prevMarks||{})[id] || null;
-function iAmPrevPayer(){ const p=S.prevPay&&S.prevPay.payer; return !!(p && (p.uid===S.uid || (loggedIn() && lsGet("myName") && norm(p.name)===norm(lsGet("myName"))))); }
+function iAmPrevPayer(){ const p=S.prevPay&&S.prevPay.payer; return !!(p && (p.uid===S.uid || ((loggedIn()||S.isAdmin) && lsGet("myName") && norm(p.name)===norm(lsGet("myName"))))); }
 function myPrevRows(){
   const P=S.prevPay; if(!P) return [];
   const me=norm(lsGet("myName"));
-  return Object.entries(P.players||{}).filter(([id,x])=>(x.uid && x.uid===S.uid) || (!x.guestOf && loggedIn() && me && norm(x.name)===me) || (x.guestOf && x.uid===S.uid)).map(([id,x])=>({id,...x}));
+  return Object.entries(P.players||{}).filter(([id,x])=>(x.uid && x.uid===S.uid) || (!x.guestOf && (loggedIn()||S.isAdmin) && me && norm(x.name)===me) || (x.guestOf && x.uid===S.uid)).map(([id,x])=>({id,...x}));
 }
 async function setPrevMark(id, m){
   const ref=doc(db,"prevMarks",id);
@@ -2352,10 +2352,20 @@ function prevPayCard(){
   const P=S.prevPay; if(!P || !P.payer) return null;
   const rows=Object.entries(P.players||{}).map(([id,x])=>({id,...x})).filter(x=>x.id!==P.payer.id);
   const paid=rows.filter(x=>prevMark(x.id)).length, price=P.price||0;
+  // my own rows that I still owe (also for an organizer who played): the Bit link and "I paid" buttons
+  const mine=iAmPrevPayer() ? [] : myPrevRows().filter(x=>x.id!==P.payer.id);
+  const open=mine.filter(x=>!prevMark(x.id));
+  const myPay=()=>open.map(x=>h("div",{class:"paybox"},
+      x.guestOf ? h("div",{class:"hint"},`עבור האורח שלך, ${x.name}:`) : payLinkBtn(P.link),
+      h("div",{class:"share"},
+        h("button",{class:"btn ghost",onclick:()=>setPrevMark(x.id,"bit").then(ok=>ok&&toast(`עדכנו את ${P.payer.name} ששילמת ✔`))},"✔ שילמתי בביט"),
+        h("button",{class:"btn ghost",onclick:()=>setPrevMark(x.id,"cash").then(ok=>ok&&toast(`עדכנו את ${P.payer.name} שהבאת מזומן 💵`))},"💵 העברתי מזומן"))));
   if(iAmPrevPayer() || S.isAdmin){
     return h("div",{class:"card paycard"},
       h("h2",null,`💳 תשלום משבוע שעבר`+(iAmPrevPayer()?"":` · ל${P.payer.name}`),h("span",{class:"count"},`${paid}/${rows.length} שילמו`)),
       h("div",{class:"hint"},`${price}₪ לשחקן · עוד לא שילמו: ${rows.length-paid}. מישהו העביר ושכח לסמן? לחץ ״✔ שילם״.`),
+      open.length ? h("div",{class:"sub-h"},`גם אתה שיחקת – העבר ${price}₪ ל${P.payer.name}:`) : null,
+      myPay(),
       h("div",{class:"paylist"},rows.sort((a,b)=>(!!prevMark(a.id))-(!!prevMark(b.id))).map(x=>{ const mk=prevMark(x.id);
         return h("div",{class:"payrow"+(mk?" ok":"")},
           h("span",{class:"pn"},x.name),
@@ -2364,18 +2374,11 @@ function prevPayCard(){
       paid>=rows.length ? h("div",{class:"paid-ok",style:"margin-top:10px"},"🎉 כולם שילמו!") : null,
       h("button",{class:"linkbtn muted",onclick:closePrevPay}, paid>=rows.length?"סגור":"סגור את התשלום הזה"));
   }
-  const mine=myPrevRows().filter(x=>x.id!==P.payer.id);
-  if(!mine.length) return null;
-  const open=mine.filter(x=>!prevMark(x.id));
-  if(!open.length) return null;   // already paid: nothing to show
+  if(!open.length) return null;   // not on the list, or already paid: nothing to show
   return h("div",{class:"card paycard"},
     h("h2",null,`💳 תשלום משבוע שעבר ל${P.payer.name}`),
     h("div",{class:"hint"},`${P.payer.name} שילם על המגרש בשבוע שעבר. כל שחקן מעביר לו ${price}₪.`),
-    open.map(x=>h("div",{class:"paybox"},
-      x.guestOf ? h("div",{class:"hint"},`עבור האורח שלך, ${x.name}:`) : payLinkBtn(P.link),
-      h("div",{class:"share"},
-        h("button",{class:"btn ghost",onclick:()=>setPrevMark(x.id,"bit").then(ok=>ok&&toast(`עדכנו את ${P.payer.name} ששילמת ✔`))},"✔ שילמתי בביט"),
-        h("button",{class:"btn ghost",onclick:()=>setPrevMark(x.id,"cash").then(ok=>ok&&toast(`עדכנו את ${P.payer.name} שהבאת מזומן 💵`))},"💵 העברתי מזומן")))));
+    myPay());
 }
 
 function promoCards(){
