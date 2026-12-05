@@ -1940,7 +1940,7 @@ function restorePayCard(){
     h("button",{class:"btn full",style:"margin-top:8px",disabled:!payer,onclick:()=>restoreLastWeekPay(w,payer)}, payer?`שחזר – ${payer} שילם`:"בחר מי שילם")), false);
 }
 async function restoreLastWeekPay(w, payerName){
-  const d=S.draft, price=Number(d.rpPrice ?? payPrice()) || 0, link=clean(d.rpLink ?? ((S.pay&&S.pay.link)||""));
+  const d=S.draft, price=Number(d.rpPrice ?? payPrice()) || 0, link=String(d.rpLink ?? ((S.pay&&S.pay.link)||"")).trim().slice(0,300);
   if(!price){ toast("כתוב מחיר לשחקן"); return; }
   const players={}; let payerId="";
   (w.players||[]).forEach((n,i)=>{ const id=`w${w.at}_${i}`; players[id]={name:n, uid:""}; if(norm(n)===norm(payerName)) payerId=id; });
@@ -1960,7 +1960,7 @@ function prevLinkEdit(P){
   if(!d.plOpen) return h("button",{class:"linkbtn",style:"display:block",onclick:()=>{ d.plOpen=true; render(); }}, /^https?:\/\//i.test(P.link||"") ? "✏️ החלף קישור לתשלום" : "✏️ הוסף קישור לביט / פייבוקס");
   return h("div",{class:"addrow",style:"margin-top:8px"},
     h("input",{id:"f_prevLink",type:"url",dir:"ltr",placeholder:"https://www.bitpay.co.il/... או מספר טלפון",value:d.prevLink ?? (P.link||""),oninput:e=>{ d.prevLink=e.target.value; }}),
-    h("button",{class:"btn",onclick:async()=>{ const link=clean(d.prevLink ?? P.link ?? "");
+    h("button",{class:"btn",onclick:async()=>{ const link=String(d.prevLink ?? P.link ?? "").trim().slice(0,300);
       if(await run(()=>updateDoc(prevPayRef,{link}),"✔ הקישור לתשלום עודכן")){ d.plOpen=false; delete d.prevLink; render(); } }},"שמור"));
 }
 function prevPayCard(){
