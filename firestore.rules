@@ -15,6 +15,10 @@ service cloud.firestore {
         && request.auth.token.email.lower() in
            get(/databases/$(database)/documents/owner/admins).data.get('emails', []));
     }
+    function canSeeRatings() {
+      return isOwner() || (isAdmin() && request.auth.token.email.lower() in
+        get(/databases/$(database)/documents/owner/admins).data.get('raters', []));
+    }
     function cfg() {
       return get(/databases/$(database)/documents/config/main).data;
     }
@@ -99,7 +103,8 @@ service cloud.firestore {
     match /config/{d}  { allow read: if true; allow write: if isAdmin(); }
     match /mvp/{d}     { allow read: if true; allow write: if isAdmin(); }
     match /teams/{d}   { allow read: if true; allow write: if isAdmin(); }
-    match /ratings/{d} { allow read, write: if isOwner(); }
+    // ratings: the owner, plus organizers he allowed (owner/admins.raters) may read; only the owner writes
+    match /ratings/{d} { allow read: if canSeeRatings(); allow write: if isOwner(); }
     match /owner/{d}   { allow read: if isAdmin(); allow write: if isOwner(); }
     match /admin/{d}   { allow read, write: if isAdmin() && d != 'push'; }
     // the main organizer's own devices (for "only me" notifications): only he reads or writes it

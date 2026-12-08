@@ -17,7 +17,7 @@ This is the app for his own group only. The public multi-group app is a separate
 - Always `git pull --rebase` before pushing.
 
 ## Rules that must not break
-- Only the owner may see survey ratings/averages and who voted for whom (MVP, survey). Other organizers must not.
+- Only the owner sees who rated whom (survey votes) and who voted for whom (MVP). Organizers he marks ⭐ in "מנהלים" (`owner/admins.raters`) may read the average ratings (`ratings/main`, read-only) and team strength; all other organizers see no ratings.
 - Never commit the owner's email or any service-account key – this repo is public.
 - Players sign in with phone (SMS); organizers with Google and link their phone.
 - Canonical player name lives in `who/{uid}`.

@@ -565,13 +565,21 @@ function migrateApart(){
 async function checkAdmin(user){
   if(ratUnsub){ ratUnsub(); ratUnsub=null; }
   if(ownerUnsub){ ownerUnsub(); ownerUnsub=null; }
-  S.isAdmin=false; S.isOwner=false; S.ratings=[]; S.apart=[]; S.apartLoaded=false; S.apartExists=false;
+  S.isAdmin=false; S.isOwner=false; S.isRater=false; S.ratings=[]; S.apart=[]; S.apartLoaded=false; S.apartExists=false;
   if(!user || user.isAnonymous){ render(); return; }
   try{ await getDoc(doc(db,"admin","check")); S.isAdmin=true; }
   catch(e){ S.isAdmin=false; toast("החשבון הזה לא מוגדר כמארגן"); }
   if(S.isAdmin){
-    // only the owner may read ratings; a successful read tells us this is the owner
-    try{ await getDoc(ratRef); S.isOwner=true; }catch(e){ S.isOwner=false; }
+    // the owner (and organizers he allowed) may read ratings; the owner doc tells the two apart
+    let canRate=false; try{ await getDoc(ratRef); canRate=true; }catch(e){}
+    if(canRate){
+      let od={}; try{ const s=await getDoc(ownerRef); od=s.exists()?s.data():{}; }catch(_){}
+      const me=String(user.email||"").toLowerCase();
+      S.isRater = (od.raters||[]).map(x=>String(x).toLowerCase()).includes(me) && me!==String(od.owner||"").toLowerCase();
+      S.isOwner = !S.isRater;
+    }
+    // an organizer the owner allowed to see ratings: read-only ratings, team strength
+    if(S.isRater) ratUnsub = onSnapshot(ratRef, s=>{ S.ratings=(s.exists()&&s.data().list)||[]; render(); }, ()=>{});
     if(S.isOwner){
       lsSet("ownerDevice","1");   // this device belongs to the main admin: show him the account switcher
       onSnapshot(query(collection(db,"pushLog"),orderBy("at","desc"),limit(25)), q=>{ S.pushLog=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at); render(); }, e=>console.warn("pushLog",e));
@@ -584,9 +592,9 @@ async function checkAdmin(user){
         S.oldApart = Array.isArray(d.apart) ? d.apart : []; migrateApart();
         render(); }, ()=>{});
       if(user.email && S.admins.owner!==user.email) setDoc(ownerRef,{owner:user.email},{merge:true}).catch(()=>{});
-    } else if(S.playersView==="rate") S.playersView="att";
+    } else if(S.playersView==="rate" && !S.isRater) S.playersView="att";
     onSnapshot(apartRef, s=>{ S.apartLoaded=true; S.apartExists=s.exists(); S.apart = s.exists() ? (s.data().list||[]) : []; migrateApart(); render(); }, ()=>{});
-    ownerUnsub = onSnapshot(ownerRef, s=>{ const d=s.exists()?s.data():{}; S.admins={owner:d.owner||"", emails:d.emails||[]}; render(); }, ()=>{});
+    ownerUnsub = onSnapshot(ownerRef, s=>{ const d=s.exists()?s.data():{}; S.admins={owner:d.owner||"", emails:d.emails||[], raters:d.raters||[]}; render(); }, ()=>{});
     registerAdminDevice();
     onSnapshot(testRef, s=>{ S.pushTest = s.exists()?s.data():{uids:[],names:[]}; render(); }, ()=>{});
     onSnapshot(collection(db,"who"), q=>{ const m={}; q.docs.forEach(d=>{ if(d.data().name) m[d.id]=d.data().name; }); S.whoMap=m; migrateNames(); render(); }, ()=>{});
@@ -1057,6 +1065,8 @@ function closeVoting(){
 // a team's strength: average of all its players including subs (a keeper counts by his split value)
 const splitValue = n => { const v=gkValue(n); return v!=null ? v : ratingOf(n); };
 function teamPower(t){ const all=(t.players||[]).concat(t.subs||[]); return all.reduce((a,n)=>a+splitValue(n),0)/Math.max(1,all.length); }
+// the owner, or an organizer he allowed to see ratings
+const seesRatings = () => !!(S.isOwner || S.isRater);
 function optionStrength(opt){
   const avgs=opt.teams.map(teamPower);
   return {avgs, gap:Math.max(...avgs)-Math.min(...avgs)};
@@ -2619,7 +2629,7 @@ function teamCard(tm,i,showPow,opt,optIdx){
 function optionBlock(opt, idx, mode){
   const v=roundVotes(), cnt=v.filter(x=>x.choice===idx).length, total=v.length;
   const voting=S.teams.status==="voting", mine=myVote()===idx;
-  const st=S.isOwner?optionStrength(opt):null;
+  const st=seesRatings()?optionStrength(opt):null;
   const bad=S.isAdmin?apartViolations(opt):0;
   return h("div",{class:"opt"+(mine?" mine":"")},
     S.teams.options.length>1 ? h("div",{class:"opth"},
@@ -2632,7 +2642,7 @@ function optionBlock(opt, idx, mode){
     voting && cnt ? (()=>{ let unk=0; const ns=v.filter(x=>x.choice===idx).map(x=>voteName(x)).sort((a,b)=>(a||"תתת").localeCompare(b||"תתת","he"));
       return h("div",{class:"chips voters"},h("span",{class:"vlabel"},"הצביעו:"),ns.map(n=>h("span",{class:"chip"},n||`לא ידוע ${++unk}`))); })() : null,
     S.isAdmin ? swapHint(idx) : null,
-    h("div",{class:"teams"},opt.teams.map((tm,i)=>teamCard(tm,i,S.isOwner,opt,idx))),
+    h("div",{class:"teams"},opt.teams.map((tm,i)=>teamCard(tm,i,seesRatings(),opt,idx))),
     mode==="vote" ? h("button",{class:"btn full big"+(mine?" chosen":""),style:"margin-top:10px",onclick:()=>vote(idx)}, mine?`✔ הצבעת ל${OPT_NAMES[idx]}`:`אני בעד ${OPT_NAMES[idx]}`) : null,
     // an organizer who plays votes too (with the name he has on the list)
     mode==="admin" && voting ? h("button",{class:"btn ghost full"+(mine?" chosen":""),style:"margin-top:10px",onclick:()=>adminVote(idx)}, mine?`✔ הצבעת ל${OPT_NAMES[idx]}`:`🙋 גם אני משחק: אני בעד ${OPT_NAMES[idx]}`) : null,
@@ -2686,7 +2696,7 @@ function splitControls(){
     waiting.length ? h("div",{class:"subsel"},
       h("div",{class:"hint"},"🔄 לצרף מרשימת ההמתנה כמחליפים? (לחץ לסימון)"),
       h("div",{class:"chips"},waiting.map(s=>h("button",{class:"chip"+(S.subSel.has(s.id)?" on":""),onclick:()=>{ S.subSel.has(s.id)?S.subSel.delete(s.id):S.subSel.add(s.id); render(); }},(S.subSel.has(s.id)?"✔ ":"")+s.name)))) : null,
-    !S.isOwner ? h("div",{class:"hint",style:"margin-top:8px"},"🔒 החלוקה נעשית בשרת לפי הדירוגים של המארגן הראשי. הדירוגים עצמם לא מוצגים לך.") : null,
+    !S.isOwner ? h("div",{class:"hint",style:"margin-top:8px"}, S.isRater ? "החלוקה נעשית בשרת לפי הדירוגים של המארגן הראשי." : "🔒 החלוקה נעשית בשרת לפי הדירוגים של המארגן הראשי. הדירוגים עצמם לא מוצגים לך.") : null,
     h("button",{class:"btn full big",style:"margin-top:12px",disabled:S.busyTeams,onclick:makeTeams},S.busyTeams?"מחלק…":S.teams?"🔄 צור אופציות חדשות":"⚽ צור 2 אופציות לכוחות"));
 }
 function ensureResDraft(){
@@ -2814,7 +2824,7 @@ function viewTeams(){
     if(!S.mvp || S.mvp.round!==T.at){ if(S.isAdmin) out.push(mvpCard(opt)); }
     out.push(h("div",{class:"banner final"},"✅ אלה הכוחות להשבוע"+(T.options.length>1?` (${OPT_NAMES[idx]})`:"")));
     if(S.isAdmin) out.push(swapHint(idx));
-    out.push(h("div",{class:"teams"},opt.teams.map((tm,i)=>teamCard(tm,i,S.isOwner,opt,idx))));
+    out.push(h("div",{class:"teams"},opt.teams.map((tm,i)=>teamCard(tm,i,seesRatings(),opt,idx))));
     if(S.isAdmin){
       out.push(h("div",{class:"card"},h("h2",null,"📤 שליחת הכוחות"),imageShare("final", finalText()),
         T.options.length>1 ? h("button",{class:"linkbtn",onclick:()=>setStatus("draft")},"↩ חזור לשתי האופציות") : null));
@@ -3019,15 +3029,27 @@ function latesCard(){
         h("div",{class:"nm"},h("b",null,o.n),h("small",{class:"unr"},`${o.c} ביטולים · אחרון ${fmtDate(o.last)}`)),
         h("button",{class:"ic x",title:"אפס",onclick:()=>removeLate(o.n)},"×"))) : h("div",{class:"empty"},"אין ביטולים מאוחרים 👍"));
 }
+// what an allowed organizer sees: each player's average rating (read-only)
+function ratingsReadCard(){
+  const L=(S.ratings||[]).filter(r=>r&&r.n).map(r=>({n:r.n, r:Number(r.r)||DEF_RATING, gk:!!r.gk})).sort((x,y)=>y.r-x.r||x.n.localeCompare(y.n,"he"));
+  return h("div",{class:"card"},
+    h("h2",null,"⭐ דירוג ממוצע",h("span",{class:"count"},String(L.length))),
+    h("div",{class:"hint"},"הדירוגים שהמארגן הראשי קבע (ממוצע הסקר). לצפייה בלבד."),
+    L.length ? L.map((x,i)=>h("div",{class:"payrow"},
+      h("span",{class:"pn"},`${i+1}. ${x.n}`+(x.gk?" 🧤":"")),
+      h("b",{class:"ps",dir:"ltr"},x.r.toFixed(1)))) : h("div",{class:"empty"},"אין עדיין דירוגים"));
+}
 function playersSeg(){
   const v=S.playersView||"rate";
   return h("div",{class:"seg"},
     S.isOwner ? h("button",{class:v==="rate"?"on":"",onclick:()=>{S.playersView="rate";render();}},"⭐ דירוג ופרטים") : null,
+    S.isRater ? h("button",{class:v==="rate"?"on":"",onclick:()=>{S.playersView="rate";render();}},"⭐ דירוגים") : null,
     h("button",{class:v==="att"?"on":"",onclick:()=>{S.playersView="att";render();}},"📅 נוכחות"),
     h("button",{class:v==="pay"?"on":"",onclick:()=>{S.playersView="pay";render();}},"💳 תשלומים"));
 }
 function viewPlayers(){
-  if(!S.isOwner && (S.playersView||"rate")==="rate") S.playersView="att";
+  if(!seesRatings() && (S.playersView||"rate")==="rate") S.playersView="att";
+  if(S.isRater && (S.playersView||"rate")==="rate") return [playersSeg(), ratingsReadCard()];
   const all=new Map();
   S.ratings.forEach(r=>all.set(norm(r.n),r.n));
   S.signups.forEach(s=>{ if(!all.has(norm(s.name))) all.set(norm(s.name),s.name); });
@@ -3211,6 +3233,11 @@ function viewSettings(){
   });
   return [h("div",{class:"tiles"},tiles)];
 }
+function setRater(email, on){
+  const cur=S.admins.raters||[], raters=on ? [...new Set(cur.concat([email]))] : cur.filter(x=>x!==email);
+  S.admins={...S.admins, raters}; render();
+  run(()=>setDoc(ownerRef,{raters},{merge:true}), on?`✔ ${email} רואה דירוגים`:`${email} כבר לא רואה דירוגים`);
+}
 function adminsCard(){
   const a=S.admins, list=a.emails||[];
   const save=emails=>{ S.admins={...a, emails}; render(); run(()=>setDoc(ownerRef,{owner:a.owner||(auth.currentUser&&auth.currentUser.email)||"", emails},{merge:true}),"רשימת המנהלים עודכנה ✔"); };
@@ -3221,10 +3248,13 @@ function adminsCard(){
     delete S.draft.adminEmail; save(list.concat([v])); };
   return h("div",{class:"card"},
     h("h2",null,"👥 מנהלים",h("span",{class:"count"},`${list.length+1}`)),
-    h("div",{class:"hint"},"מנהלים נכנסים ב״כניסת מארגן״ עם חשבון הגוגל שלהם. הם יכולים לנהל רשימה, כוחות, תוצאות, תשלומים והגדרות, אבל לא רואים דירוגים, שוערים, טלפונים מהרשימה שלך או ״לא ביחד״, ולא יכולים להוסיף או להסיר מנהלים."),
+    h("div",{class:"hint"},"מנהלים נכנסים ב״כניסת מארגן״ עם חשבון הגוגל שלהם. הם יכולים לנהל רשימה, כוחות, תוצאות, תשלומים והגדרות, אבל לא רואים דירוגים (אלא אם סימנת ⭐), שוערים, טלפונים מהרשימה שלך או ״לא ביחד״, ולא יכולים להוסיף או להסיר מנהלים."),
     h("div",{class:"payrow"},h("span",{class:"pn"},"👑 אתה"),h("span",{class:"ps",dir:"ltr"},a.owner||""),h("span",{style:"width:32px"})),
-    list.map(e=>h("div",{class:"payrow"},h("span",{class:"pn",dir:"ltr",style:"text-align:right"},e),h("span",{class:"ps"},"מנהל"),
-      h("button",{class:"ic x",title:"הסר",onclick:()=>save(list.filter(x=>x!==e))},"×"))),
+    list.map(e=>{ const rater=(a.raters||[]).includes(e);
+      return h("div",{class:"payrow"},h("span",{class:"pn",dir:"ltr",style:"text-align:right"},e),
+        h("button",{class:"chip"+(rater?" on":""),title:"רואה דירוג ממוצע וכוח קבוצות",onclick:()=>setRater(e,!rater)},rater?"⭐ רואה דירוגים":"☆ דירוגים"),
+        h("button",{class:"ic x",title:"הסר",onclick:()=>{ if(rater) setRater(e,false); save(list.filter(x=>x!==e)); }},"×")); }),
+    h("div",{class:"hint",style:"margin-top:6px"},"⭐ = המנהל רואה את הדירוג הממוצע של כל שחקן ואת הכוח של הקבוצות (לצפייה בלבד). מי הצביע למי ומה כל אחד דירג – רק אתה."),
     h("div",{class:"addrow",style:"margin-top:10px"},inp,h("button",{class:"btn",onclick:add},"הוסף")));
 }
 function prioCard(){
