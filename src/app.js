@@ -2870,7 +2870,18 @@ function prioCard(){
     h("h2",null,"🎟️ עדיפות לקבועים",h("span",{class:"count"},`${set.size} קבועים`)),
     h("div",{class:"hint"},"הקבועים יכולים להירשם לפני כולם. הבדיקה היא לפי השם, אז הם צריכים להירשם בדיוק בשם שמופיע כאן."),
     h("div",{class:"sub-h"},"כמה זמן לפני הפתיחה לכולם?"),
-    h("div",{class:"chips"},[0,1,2,3,6,12,24].map(x=>h("button",{class:"chip"+((c.prioHours||0)===x?" on":""),onclick:()=>setCfg({prioHours:x})},x?`${x} ש׳`:"בלי"))),
+    // any number of hours the organizer wants (e.g. 72); 0 = no head start
+    h("div",{class:"addrow"},
+      h("input",{id:"f_prioH",type:"number",inputmode:"decimal",min:"0",max:"336",step:"0.5",placeholder:"מספר שעות, למשל 72",
+        value:S.draft.prioH ?? ((c.prioHours||0) ? String(c.prioHours) : ""),oninput:e=>{ S.draft.prioH=e.target.value; }}),
+      h("button",{class:"btn",onclick:()=>{
+        const v=Math.round(Number(String(S.draft.prioH ?? c.prioHours ?? 0).replace(",","."))*2)/2;
+        if(!isFinite(v) || v<0 || v>336){ toast("כתוב מספר שעות בין 0 ל-336"); return; }
+        delete S.draft.prioH; setCfg({prioHours:v}, v ? `✔ הקבועים נרשמים ${v} שעות לפני כולם` : "✔ בלי עדיפות בזמן");
+      }},"קבע")),
+    h("div",{class:"hint"},(c.prioHours||0)>0
+      ? `כרגע: ${c.prioHours} שעות לפני כולם.`+(c.openAt?` הקבועים יוכלו להירשם מ-${fmtDate(c.openAt-c.prioHours*3600000)} בשעה ${new Date(c.openAt-c.prioHours*3600000).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})}.`:"")+" לביטול כתוב 0."
+      : "כרגע אין לקבועים עדיפות בזמן. כתוב כמה שעות (למשל 72) ולחץ קבע."),
     !c.openAt && (c.prioHours||0)>0 ? h("div",{class:"hint"},"⚠️ זה עובד יחד עם ״פתיחה אוטומטית״. בלי פתיחה אוטומטית, אפשר לפתוח לקבועים ידנית עם הכפתור 🎟️ למעלה.") : null,
     h("div",{class:"sub-h"},"מי הקבועים? (לחץ לסימון)"),
     h("div",{class:"addrow",style:"margin-bottom:8px"},
