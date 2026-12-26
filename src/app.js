@@ -1880,24 +1880,9 @@ function payCard(){
         h("button",{class:"btn",onclick:startPayment},"📣 שלח לכולם")));
   }
   const payer=S.pay.payer, n=act.filter(s=>payMark(s.id)).length;
-  // the payer (or organizer) manages
-  if(iAmPayer() || S.isAdmin){
-    return h("div",{class:"card paycard"},
-      h("h2",null, iAmPayer()?"🏟️ אתה שילמת על המגרש":`🏟️ ${payer.name} שילם על המגרש`, h("span",{class:"count"},`${n}/${act.length} שילמו`)),
-      h("div",{class:"hint"},`${price}₪ לשחקן · נאסף ${n*price}₪ מתוך ${act.length*price}₪`),
-      h("div",{class:"hint",style:"margin-top:4px"},"מישהו העביר ושכח לסמן? לחץ ״✔ שילם״ ליד השם שלו. 🔔 שולח תזכורת רק לו."),
-      payStatusList(true),
-      n<act.length ? h("div",{class:"share",style:"margin-top:10px"},
-        h("button",{class:"btn",onclick:remindUnpaid},"📣 תזכורת בהתראה"),
-        h("a",{class:"btn wa",href:waHref(payRemindText()),target:"_blank",rel:"noopener"},"תזכורת בוואטסאפ")) : h("div",{class:"paid-ok",style:"margin-top:10px"},"🎉 כולם שילמו!"),
-      h("button",{class:"linkbtn muted",onclick:()=>{ if(!S.confirmPayCancel){ S.confirmPayCancel=true; render(); setTimeout(()=>{S.confirmPayCancel=false;render();},4000); return; } S.confirmPayCancel=false; cancelPayment(); }}, S.confirmPayCancel?"בטוח? לחץ שוב":"בטל בקשת תשלום"));
-  }
-  if(!inGame && !guestIn) return h("div",{class:"card paycard slim"},h("div",{class:"hint"},`💳 ${payer.name} שילם על המגרש השבוע (${price}₪ לשחקן).`));
+  // my own lines (me, my guest): the payment link and "I paid" buttons – for players, and for an organizer who played
   const mine=[me,g].filter(x=>x && act.includes(x));
-  return h("div",{class:"card paycard"},
-    h("h2",null,`💳 תשלום ל${payer.name}`),
-    h("div",{class:"hint"},`${payer.name} שילם על המגרש. כל שחקן מעביר לו ${price}₪.`),
-    mine.map(x=>{ const mk=payMark(x.id), who=x===me?"":` (האורח שלך ${x.name})`;
+  const myPart=()=>mine.map(x=>{ const mk=payMark(x.id), who=x===me?"":` (האורח שלך ${x.name})`;
       const SELF={bit:"שילמת בביט",cash:"הבאת מזומן",admin:"סומן ששילמת",payer:"שילמת על המגרש"};
       if(mk) return h("div",{class:"paid-ok",style:"margin-top:8px"},`${PAY_ICON[mk.m]||"✅"} ${x===me?(SELF[mk.m]||"שילמת"):(PAY_TXT[mk.m]||"שילם")}${who}`,
         mk.m!=="admin" && mk.m!=="payer" ? h("button",{class:"linkbtn",onclick:()=>setMark(x.id,null)},"בטל") : null);
@@ -1906,7 +1891,28 @@ function payCard(){
         h("div",{class:"share"},
           h("button",{class:"btn ghost",onclick:()=>setMark(x.id,"bit").then(ok=>ok&&toast(`עדכנו את ${payer.name} ששילמת ✔`))},"✔ שילמתי בביט"),
           h("button",{class:"btn ghost",onclick:()=>setMark(x.id,"cash").then(ok=>ok&&toast(`עדכנו את ${payer.name} שהבאת מזומן 💵`))},"💵 העברתי מזומן")));
-    }));
+    });
+  // the payer (or organizer) manages
+  if(iAmPayer() || S.isAdmin){
+    const myOpen = !iAmPayer() && mine.some(x=>!payMark(x.id));
+    return h("div",{class:"card paycard"},
+      h("h2",null, iAmPayer()?"🏟️ אתה שילמת על המגרש":`🏟️ ${payer.name} שילם על המגרש`, h("span",{class:"count"},`${n}/${act.length} שילמו`)),
+      h("div",{class:"hint"},`${price}₪ לשחקן · נאסף ${n*price}₪ מתוך ${act.length*price}₪`),
+      h("div",{class:"hint",style:"margin-top:4px"},"מישהו העביר ושכח לסמן? לחץ ״✔ שילם״ ליד השם שלו. 🔔 שולח תזכורת רק לו."),
+      // an organizer who played pays like everyone; otherwise just show where players pay
+      myOpen ? [h("div",{class:"sub-h"},`גם אתה שיחקת – העבר ${price}₪ ל${payer.name}:`), ...myPart()]
+        : (!iAmPayer() && S.pay.link ? h("div",{style:"margin-top:8px"},payLinkBtn(S.pay.link)) : null),
+      payStatusList(true),
+      n<act.length ? h("div",{class:"share",style:"margin-top:10px"},
+        h("button",{class:"btn",onclick:remindUnpaid},"📣 תזכורת בהתראה"),
+        h("a",{class:"btn wa",href:waHref(payRemindText()),target:"_blank",rel:"noopener"},"תזכורת בוואטסאפ")) : h("div",{class:"paid-ok",style:"margin-top:10px"},"🎉 כולם שילמו!"),
+      h("button",{class:"linkbtn muted",onclick:()=>{ if(!S.confirmPayCancel){ S.confirmPayCancel=true; render(); setTimeout(()=>{S.confirmPayCancel=false;render();},4000); return; } S.confirmPayCancel=false; cancelPayment(); }}, S.confirmPayCancel?"בטוח? לחץ שוב":"בטל בקשת תשלום"));
+  }
+  if(!inGame && !guestIn) return h("div",{class:"card paycard slim"},h("div",{class:"hint"},`💳 ${payer.name} שילם על המגרש השבוע (${price}₪ לשחקן).`));
+  return h("div",{class:"card paycard"},
+    h("h2",null,`💳 תשלום ל${payer.name}`),
+    h("div",{class:"hint"},`${payer.name} שילם על המגרש. כל שחקן מעביר לו ${price}₪.`),
+    myPart());
 }
 
 // ---------- last week's payment, still open after a new list started ----------
