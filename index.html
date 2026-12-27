@@ -1088,14 +1088,7 @@ async function openMvp(opt){
   S.mvp=d; render();
   await run(()=>setDoc(mvpRef,d),`הצבעת MVP נפתחה ל-${MVP_HOURS} שעות ⭐`);
 }
-async function finalizeMvp(winners){
-  const M=S.mvp; if(!M) return;
-  S.mvp={...M, open:false, winners}; render();
-  await run(()=>setDoc(mvpRef,{...M, open:false, winners}));
-  const val=winners.length>1?winners:(winners[0]||null);
-  await run(()=>setDoc(doc(db,"history",String(M.round)),{at:M.round, mvp:val},{merge:true}), winners.length?`⭐ ${joinNames(winners)} ${winners.length>1?"הם":"הוא"} ה-MVP!`:"ההצבעה נסגרה");
-}
-async function setMvp(name){ await finalizeMvp([name]); }
+// the MVP is chosen only by the votes: the server closes the vote 24 hours after it opened (ties = all leaders)
 function mvpTally(){
   if(!S.isOwner){ const t=S.mvpTallyDoc; if(!t || !S.mvp || t.round!==S.mvp.round) return []; return Object.entries(t.counts||{}).sort((a,b)=>b[1]-a[1]); }
   const m=new Map(); mvpRoundVotes().forEach(v=>m.set(v.name,(m.get(v.name)||0)+1)); return [...m.entries()].sort((a,b)=>b[1]-a[1]);
@@ -1104,11 +1097,6 @@ function mvpTally(){
 function mvpVoters(){
   if(S.isOwner) return mvpRoundVotes();
   const t=S.mvpTallyDoc; return t && S.mvp && t.round===S.mvp.round ? (t.voters||[]).map(id=>({id})) : [];
-}
-function closeMvp(){
-  const t=mvpTally(); if(!t.length){ toast("אין עדיין הצבעות"); return; }
-  const max=t[0][1];
-  finalizeMvp(t.filter(x=>x[1]===max).map(x=>x[0]));   // a tie: all the leaders are MVP
 }
 function deleteResult(id){ if(S.editHist===id) S.editHist=null; run(()=>deleteDoc(doc(db,"history",id)), "הערב נמחק מהטבלה"); }
 async function resetHistory(){
@@ -2741,12 +2729,13 @@ function mvpCard(opt){
       return h("div",{class:"card mvpc"},
         h("h2",null,"⭐ הצבעת MVP",h("span",{class:"count"},`${mvpVoters().length} הצביעו`)),
         h("div",{class:"hint"},`⏳ נסגרת לבד בעוד ${fmtLeftH(M.closeAt-Date.now())}. בתיקו, כל המובילים יהיו MVP.`),
-        h("div",{class:"hint"},"לחיצה על שם כאן קובעת אותו כ-MVP ידנית. כדי להצביע כשחקן, השתמש בחלק \"🙋\" למטה."),
         votersBox(mvpVoters(),"mvpVotes"),
         S.isOwner && mvpRoundVotes().length ? h("details",{class:"aliasbox",style:"margin-top:8px"},
           h("summary",null,"🔒 מי הצביע למי (רק אתה רואה)"),
           mvpRoundVotes().map(v=>({from:nameOfUid(v.id)||"❔ לא ידוע", to:v.name})).sort((a,b)=>a.to.localeCompare(b.to,"he")).map(x=>h("div",{class:"logp"},h("span",{class:"pn"},x.from),h("small",null,`⭐ ${x.to}`)))) : null,
-        h("div",{class:"chips"},names.slice().sort((a,b)=>(cnt.get(b)||0)-(cnt.get(a)||0)).map(n=>h("button",{class:"chip",onclick:()=>setMvp(n)},`${n}${cnt.get(n)?` · ${cnt.get(n)}`:""}`))),
+        // the count so far – read only: the MVP is chosen only by the votes, when the 24 hours end
+        h("div",{class:"sub-h"},"הספירה עד עכשיו"),
+        h("div",{class:"chips"},names.slice().sort((a,b)=>(cnt.get(b)||0)-(cnt.get(a)||0)).map(n=>h("span",{class:"chip"},`${n}${cnt.get(n)?` · ${cnt.get(n)}`:""}`))),
         // an organizer who played votes like everyone (not for himself)
         (()=>{ const me=lsGet("myName"), mine=myMvpVote();
           if(!me) return h("div",{class:"aliasbox",style:"margin-top:10px"},
@@ -2756,8 +2745,7 @@ function mvpCard(opt){
             h("div",{class:"hint"}, mine?`🙋 הצבעת ל${mine}. אפשר לשנות עד הסגירה.`:"🙋 גם אני שיחקתי, ההצבעה שלי:"),
             h("div",{class:"chips"},names.filter(n=>norm(n)!==norm(me)).map(n=>h("button",{class:"chip"+(mine===n?" on":""),onclick:()=>voteMvp(n)},(mine===n?"⭐ ":"")+n)))); })(),
         h("div",{class:"hint",style:"margin-top:10px"},"שלח לקבוצה קישור להצבעה:"),
-        shareRow(mvpCallText()),
-        h("button",{class:"btn full",style:"margin-top:10px",onclick:closeMvp},"סגור עכשיו והכרז"));
+        shareRow(mvpCallText()));
     }
     if(mvpWinners().length) return h("div",{class:"card mvpc"},h("h2",null,"⭐ MVP"),shareRow(mvpText()),
       h("button",{class:"linkbtn",onclick:()=>{ const d={...M, open:true, closeAt:Date.now()+MVP_HOURS*3600000, winners:[]}; S.mvp=d; render(); run(()=>setDoc(mvpRef,d),"ההצבעה נפתחה מחדש"); }},"פתח הצבעה מחדש"));
