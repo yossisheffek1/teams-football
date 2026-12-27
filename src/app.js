@@ -234,6 +234,7 @@ function listenMvp(){
   if(mvpUnsub) mvpUnsub(); if(tallyUnsub){ tallyUnsub(); tallyUnsub=null; }
   if(S.isOwner) mvpUnsub=onSnapshot(mvpCol, q=>{ S.mvpVotes=q.docs.map(d=>({id:d.id, ...d.data()})); render(); }, e=>console.warn("mvp",e));
   else if(S.uid) mvpUnsub=onSnapshot(doc(db,"mvpVotes",S.uid), d=>{ S.mvpVotes=d.exists()?[{id:d.id,...d.data()}]:[]; render(); }, e=>console.warn("mvp",e));
+  if(!S.bonusUnsub) S.bonusUnsub=onSnapshot(doc(db,"state","mvpBonus"), d=>{ S.mvpBonus=(d.exists()&&d.data().list)||{}; render(); }, ()=>{});
   if(S.isAdmin && !S.isOwner) tallyUnsub=onSnapshot(doc(db,"state","mvpTally"), d=>{ S.mvpTallyDoc=d.exists()?d.data():null; render(); }, e=>console.warn("tally",e));
 }
 subscribe();
@@ -695,9 +696,17 @@ async function openMvp(opt){
   await run(()=>setDoc(mvpRef,d),`הצבעת MVP נפתחה ל-${MVP_HOURS} שעות ⭐`);
 }
 // the MVP is chosen only by the votes: the server closes the vote 24 hours after it opened (ties = all leaders)
+// bonus votes this vote's players carry from an earlier tie: [[name, bonus]]
+function mvpBonusNow(){
+  const B=S.mvpBonus||{}, M=S.mvp; if(!M) return [];
+  return (M.names||[]).map(n=>[n,(B[norm(n)]||{}).b||0]).filter(x=>x[1]>0);
+}
 function mvpTally(){
-  if(!S.isOwner){ const t=S.mvpTallyDoc; if(!t || !S.mvp || t.round!==S.mvp.round) return []; return Object.entries(t.counts||{}).sort((a,b)=>b[1]-a[1]); }
-  const m=new Map(); mvpRoundVotes().forEach(v=>m.set(v.name,(m.get(v.name)||0)+1)); return [...m.entries()].sort((a,b)=>b[1]-a[1]);
+  const m=new Map();
+  if(!S.isOwner){ const t=S.mvpTallyDoc; if(t && S.mvp && t.round===S.mvp.round) Object.entries(t.counts||{}).forEach(([n,c])=>m.set(n,c)); }
+  else mvpRoundVotes().forEach(v=>m.set(v.name,(m.get(v.name)||0)+1));
+  if(mvpIsOpen()) mvpBonusNow().forEach(([n,b])=>m.set(n,(m.get(n)||0)+b));   // counted the same way when the vote closes
+  return [...m.entries()].sort((a,b)=>b[1]-a[1]);
 }
 // who voted (ids): the owner from the votes, other organizers from the server's tally
 function mvpVoters(){
@@ -2324,23 +2333,28 @@ function resultsCard(){
 }
 function fmtLeftH(ms){ const m=Math.max(0,Math.round(ms/60000)); return m>=60?`${Math.floor(m/60)} ש׳ ${m%60?(m%60)+" ד׳":""}`.trim():`${m} ד׳`; }
 // opt: the teams option, for opening a new vote; null: the current MVP vote (mvp/current)
+function bonusLine(){
+  const L=mvpBonusNow(); if(!L.length || !mvpIsOpen()) return null;
+  return h("div",{class:"hint"},`🎁 קול בונוס מתיקו קודם: ${L.map(([n,b])=>b>1?`${n} (+${b})`:n).join(", ")}`);
+}
 function mvpCard(opt){
   const M=S.mvp, names=(M && !opt) ? (M.names||[]) : (opt ? opt.teams.flatMap(t=>t.players.concat(t.subs||[])) : []);
   if(S.isAdmin){
     if(opt) return h("div",{class:"card mvpc"},h("h2",null,"⭐ MVP של הערב"),
-      h("div",{class:"hint"},`אחרי המשחק, פתח הצבעה וכולם יבחרו את השחקן הטוב ביותר. ההצבעה פתוחה ${MVP_HOURS} שעות (גם אם פותחים רשימה חדשה), ונסגרת לבד. תיקו = כל המובילים MVP.`),
+      h("div",{class:"hint"},`אחרי המשחק, פתח הצבעה וכולם יבחרו את השחקן הטוב ביותר. ההצבעה פתוחה ${MVP_HOURS} שעות (גם אם פותחים רשימה חדשה), ונסגרת לבד. בתיקו אין MVP – המובילים מקבלים קול בונוס בהצבעה הבאה שישחקו בה.`),
       h("button",{class:"btn full",style:"margin-top:10px",onclick:()=>openMvp(opt)},"⭐ פתח הצבעת MVP"));
     if(mvpIsOpen()){
       const tally=mvpTally(), cnt=new Map(tally);
       return h("div",{class:"card mvpc"},
         h("h2",null,"⭐ הצבעת MVP",h("span",{class:"count"},`${mvpVoters().length} הצביעו`)),
-        h("div",{class:"hint"},`⏳ נסגרת לבד בעוד ${fmtLeftH(M.closeAt-Date.now())}. בתיקו, כל המובילים יהיו MVP.`),
+        h("div",{class:"hint"},`⏳ נסגרת לבד בעוד ${fmtLeftH(M.closeAt-Date.now())}. בתיקו אין MVP – המובילים מקבלים קול בונוס בהצבעה הבאה שלהם.`),
+        bonusLine(),
         votersBox(mvpVoters(),"mvpVotes"),
         S.isOwner && mvpRoundVotes().length ? h("details",{class:"aliasbox",style:"margin-top:8px"},
           h("summary",null,"🔒 מי הצביע למי (רק אתה רואה)"),
           mvpRoundVotes().map(v=>({from:nameOfUid(v.id)||"❔ לא ידוע", to:v.name})).sort((a,b)=>a.to.localeCompare(b.to,"he")).map(x=>h("div",{class:"logp"},h("span",{class:"pn"},x.from),h("small",null,`⭐ ${x.to}`)))) : null,
         // the count so far – read only: the MVP is chosen only by the votes, when the 24 hours end
-        h("div",{class:"sub-h"},"הספירה עד עכשיו"),
+        h("div",{class:"sub-h"},"הספירה עד עכשיו (כולל בונוס)"),
         h("div",{class:"chips"},names.slice().sort((a,b)=>(cnt.get(b)||0)-(cnt.get(a)||0)).map(n=>h("span",{class:"chip"},`${n}${cnt.get(n)?` · ${cnt.get(n)}`:""}`))),
         // an organizer who played votes like everyone (not for himself)
         (()=>{ const me=lsGet("myName"), mine=myMvpVote();
@@ -2355,6 +2369,8 @@ function mvpCard(opt){
     }
     if(mvpWinners().length) return h("div",{class:"card mvpc"},h("h2",null,"⭐ MVP"),shareRow(mvpText()),
       h("button",{class:"linkbtn",onclick:()=>{ const d={...M, open:true, closeAt:Date.now()+MVP_HOURS*3600000, winners:[]}; S.mvp=d; render(); run(()=>setDoc(mvpRef,d),"ההצבעה נפתחה מחדש"); }},"פתח הצבעה מחדש"));
+    if(M && !M.open && (M.tie||[]).length) return h("div",{class:"card mvpc"},h("h2",null,"⭐ תיקו בהצבעת ה-MVP"),
+      h("div",{class:"hint"},`${joinNames(M.tie)} סיימו בתיקו, אז אין MVP הפעם. בהצבעה הבאה שישחקו בה, כל אחד מהם מתחיל עם קול בונוס.`));
     if(M && !M.open) return h("div",{class:"card mvpc"},h("h2",null,"⭐ הצבעת MVP נסגרה"),h("div",{class:"hint"},"לא היו קולות."),
       h("button",{class:"linkbtn",onclick:()=>{ const d={...M, open:true, closeAt:Date.now()+MVP_HOURS*3600000, winners:[]}; S.mvp=d; render(); run(()=>setDoc(mvpRef,d),"ההצבעה נפתחה מחדש"); }},"פתח הצבעה מחדש"));
     return null;
@@ -2364,6 +2380,7 @@ function mvpCard(opt){
   return h("div",{class:"card mvpc"},
     h("h2",null,"⭐ מי ה-MVP של הערב?"),
     h("div",{class:"hint"}, (mine?`הצבעת ל${mine}. אפשר לשנות עד שההצבעה נסגרת.`:"בחר את השחקן הטוב ביותר הערב:")+` · נסגרת בעוד ${fmtLeftH(M.closeAt-Date.now())}`),
+    bonusLine(),
     h("div",{class:"chips"},names.filter(n=>norm(n)!==norm(lsGet("myName"))).map(n=>h("button",{class:"chip"+(mine===n?" on":""),onclick:()=>voteMvp(n)},(mine===n?"⭐ ":"")+n))));
 }
 // someone cancelled after the split: put another player in his exact place, in every option, without re-splitting

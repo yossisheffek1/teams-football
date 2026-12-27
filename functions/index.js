@@ -278,28 +278,46 @@ exports.onConfigChange = onDocumentUpdated("config/main", async (event) => {
   if (!after.open && !before.prioOpen && after.prioOpen) await announcePrio(after, "manual:" + Date.now());
 });
 
-// MVP vote closes by itself after 24 hours; a tie makes all the leaders MVP
+// MVP vote closes by itself after 24 hours.
+// A tie gives no MVP: the tied players get a bonus vote in the next MVP vote they're in (state/mvpBonus).
 async function autoCloseMvp() {
   const m = await db.doc("mvp/current").get();
   if (!m.exists) return;
   const M = m.data();
   if (!M.open || !M.closeAt || Date.now() < M.closeAt) return;
   const t = await mvpTallyNow();
-  const counts = (t && t.counts) || {};
+  const counts = { ...((t && t.counts) || {}) };
+  const bref = db.doc("state/mvpBonus");
+  const bd = await bref.get();
+  const bonus = { ...((bd.exists && bd.data().list) || {}) };     // norm(name) -> {n, b}
+  // bonus votes of players in this game are added now, and used up
+  const used = {};
+  for (const n of (M.names || [])) {
+    const e = bonus[norm(n)];
+    if (!e || !e.b) continue;
+    counts[n] = (counts[n] || 0) + e.b; used[n] = e.b; delete bonus[norm(n)];
+  }
   const max = Math.max(0, ...Object.values(counts));
-  const winners = max > 0 ? Object.keys(counts).filter((n) => counts[n] === max) : [];
+  const leaders = max > 0 ? Object.keys(counts).filter((n) => counts[n] === max) : [];
+  const winners = leaders.length === 1 ? leaders : [];
+  const tie = leaders.length > 1 ? leaders : [];
+  for (const n of tie) bonus[norm(n)] = { n, b: 1, from: M.round };
   const ok = await db.runTransaction(async (tx) => {
     const cur = await tx.get(m.ref);
     if (!cur.exists || !cur.data().open) return false;
-    tx.set(m.ref, { ...cur.data(), open: false, winners, closedBy: "auto" });
+    tx.set(m.ref, { ...cur.data(), open: false, winners, tie, bonusUsed: used, closedBy: "auto" });
+    tx.set(bref, { list: bonus, at: Date.now() });
     return true;
   });
   if (!ok) return;
+  const toks = await playerTokens((M.names || []).map((n) => ({ name: n })));
   if (winners.length) {
-    await db.doc(`history/${M.round}`).set({ at: M.round, mvp: winners.length > 1 ? winners : winners[0] }, { merge: true });
-    const toks = await playerTokens((M.names || []).map((n) => ({ name: n })));
+    await db.doc(`history/${M.round}`).set({ at: M.round, mvp: winners[0] }, { merge: true });
     await sendAll(toks.map((x) => ({ ...x, link: APP_URL + "#teams",
-      title: "⭐ ה-MVP נבחר!", body: winners.length > 1 ? `תיקו! ${winners.join(" ו")} הם ה-MVP של הערב 👏` : `${winners[0]} הוא ה-MVP של הערב 👏` })));
+      title: "⭐ ה-MVP נבחר!", body: `${winners[0]} הוא ה-MVP של הערב 👏` })));
+  } else if (tie.length) {
+    await sendAll(toks.map((x) => ({ ...x, link: APP_URL + "#teams",
+      title: "⭐ תיקו בהצבעת ה-MVP", body: `${tie.join(" ו")} סיימו בתיקו, אז אין MVP הפעם. בהצבעה הבאה שישחקו בה, כל אחד מהם מתחיל עם קול בונוס` })));
   }
 }
 // the MVP vote opened: tell the players of that game
