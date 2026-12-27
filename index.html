@@ -553,6 +553,7 @@ function subscribe(){
   onSnapshot(collection(db,"prevMarks"), q=>{ const m={}; q.docs.forEach(d=>{ m[d.id]=d.data(); }); S.prevMarks=m; render(); }, e=>console.warn("prevMarks",e));
   onSnapshot(collection(db,"payMarks"), q=>{ const m={}; q.docs.forEach(d=>{ m[d.id]=d.data(); }); S.payMarks=m; render(); }, e=>console.warn("payMarks",e));
   onSnapshot(surveyRef, s=>{ S.survey = s.exists()?s.data():null; render(); }, e=>console.warn("survey",e));
+  onSnapshot(doc(db,"payDraw","current"), s=>{ S.payDraw = s.exists()?s.data():null; render(); }, e=>console.warn("payDraw",e));
   onSnapshot(histCol, q=>{ S.history=q.docs.map(d=>({id:d.id, ...d.data()})).sort((a,b)=>(a.at||0)-(b.at||0)); render(); }, e=>console.warn("history",e));
 }
 function fail(e){ console.error(e); S.loading=false; S.error="לא הצלחתי לטעון את הנתונים. בדוק חיבור לאינטרנט."; render(); }
@@ -2306,6 +2307,39 @@ function payCard(){
     myPart());
 }
 
+// ---------- who pays for the pitch: the server draws fairly an hour before the game ----------
+const hhmm = ms => new Date(ms).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"});
+function payDrawCard(){
+  const D=S.payDraw, gameAt=S.cfg.gameAt, cur = D && D.gameAt===gameAt && D.chosen ? D : null;
+  if(payActive()) return null;                                   // the payment request already took over
+  if(!cur){
+    if(!S.isAdmin || !activeList().length) return null;
+    return h("div",{class:"card paycard slim"},h("div",{class:"hint"}, gameAt
+      ? `🎲 הגרלת מי משלם על המגרש תתבצע אוטומטית ב-${fmtDate(gameAt-3600000)} בשעה ${hhmm(gameAt-3600000)} (שעה לפני המשחק), בין הרשומים בלבד.`
+      : "🎲 כדי שתהיה הגרלה אוטומטית של מי משלם על המגרש, קבע מועד משחק בהגדרות ← פרטי המשחק."));
+  }
+  const c=cur.chosen, me=myListEntry(), mine = me && norm(me.name)===norm(c.name);
+  const picks=cur.picks||[];
+  return h("div",{class:"card paycard"},
+    h("h2",null, mine ? "🎲 יצא עליך לשלם על המגרש השבוע" : `🎲 הגורל נפל על ${c.name}`),
+    h("div",{class:"hint"}, mine
+      ? "אחרי המשחק לחץ כאן ״שילמתי על המגרש״, הדבק את הקישור לביט – וכולם יקבלו בקשה להעביר לך."
+      : `${c.name} משלם על המגרש השבוע. אחרי המשחק תקבלו ממנו בקשת תשלום.`),
+    h("div",{class:"hint"},`ההגרלה הוגנת: מי ששילם בשבוע שעבר לא נכנס, ומי ששילם פחות פעמים מקבל יותר סיכוי. ${c.name} שילם עד עכשיו ${cur.paidBefore||0} פעמים.`),
+    picks.length>1 ? h("div",{class:"hint"},`הגרלות השבוע: ${picks.map(p=>p.name).join(" ← ")}`) : null,
+    mine ? h("button",{class:"btn full",style:"margin-top:8px",onclick:()=>{ S.payForm=true; render(); }},"🏟️ שילמתי על המגרש, לבקש כסף מכולם") : null,
+    S.isAdmin ? h("button",{class:"linkbtn",style:"display:block;margin-top:8px",onclick:redrawPayer},
+      S.confirmRedraw ? `בטוח? ${c.name} ייצא מההגרלה. לחץ שוב` : `🎲 הגרל שוב (${c.name} לא יכול לשלם)`) : null);
+}
+async function redrawPayer(){
+  if(!S.confirmRedraw){ S.confirmRedraw=true; render(); setTimeout(()=>{ S.confirmRedraw=false; render(); },4000); return; }
+  S.confirmRedraw=false; render();
+  try{
+    const r=await httpsCallable(fns,"redrawPayer")({redraw:true}), d=(r&&r.data)||{};
+    toast(d.empty ? "אין עוד מי להגריל ברשימה" : `🎲 הגורל נפל על ${d.chosen&&d.chosen.name}`);
+  }catch(e){ console.warn("redraw",e); toast("ההגרלה נכשלה. נסה שוב"); }
+}
+
 // ---------- last week's payment, still open after a new list started ----------
 const prevMark = id => (S.prevMarks||{})[id] || null;
 function iAmPrevPayer(){ const p=S.prevPay&&S.prevPay.payer; return !!(p && (p.uid===S.uid || ((loggedIn()||S.isAdmin) && lsGet("myName") && norm(p.name)===norm(lsGet("myName"))))); }
@@ -2516,6 +2550,7 @@ function viewList(){
     out.push(h("button",{class:"card votecall mvpcall",onclick:()=>{S.tab="teams";render();}},
       h("b",null,"⭐ מי ה-MVP של הערב?"), h("span",null, myMvpVote() ? `הצבעת ל${myMvpVote()} · לחץ לשינוי` : "לחץ כאן כדי להצביע")));
   out.push(myCard());
+  out.push(payDrawCard());
   out.push(prevPayCard());
   out.push(restorePayCard());
   if(payActive()) out.push(payCard());   // an open payment request stays on top

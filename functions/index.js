@@ -329,9 +329,68 @@ exports.onMvpOpen = onDocumentWritten("mvp/current", async (event) => {
   await sendAll(toks.map((t) => ({ ...t, link: APP_URL + "#teams", title: "⭐ מי ה-MVP של הערב?", body: "ההצבעה פתוחה 24 שעות. היכנס והצבע לשחקן הטוב ביותר" })));
 });
 
+// ---------- who pays for the pitch this week: a fair draw ----------
+// An hour before the game the server draws one player from this week's list (no guests, not the waiting list).
+// Fair: whoever paid last week is left out, and the fewer times someone paid this season, the better his chances.
+// An organizer can redraw (e.g. the chosen one can't pay): the earlier picks of this game are left out.
+const DRAW_BEFORE_MS = 60 * 60 * 1000;
+async function payerCounts() {
+  const snap = await db.collection("weeks").get();
+  const weeks = snap.docs.map((d) => d.data()).filter((w) => w.pay && w.pay.payer).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const counts = {};
+  weeks.forEach((w) => { const k = norm(w.pay.payer); counts[k] = (counts[k] || 0) + 1; });
+  return { counts, last: weeks.length ? norm(weeks[weeks.length - 1].pay.payer) : "" };
+}
+async function drawPayer({ by, redraw }) {
+  const cfg = await getConfig();
+  const ref = db.doc("payDraw/current");
+  const cur = await ref.get();
+  const D = cur.exists ? cur.data() : null;
+  const gameAt = cfg.gameAt || null;
+  const same = D && D.gameAt === gameAt;
+  if (same && D.chosen && !redraw) return { chosen: D.chosen, already: true };
+  const cap = Number(cfg.capacity) || 18;
+  const list = (await getSignups()).slice(0, cap).filter((x) => !x.guestOf && x.name);
+  const out = new Set((same ? (D.picks || []).map((p) => norm(p.name)) : []));
+  const { counts, last } = await payerCounts();
+  let pool = list.filter((x) => !out.has(norm(x.name)));
+  const fresh = pool.filter((x) => norm(x.name) !== last);
+  if (fresh.length) pool = fresh;                     // last week's payer sits out (unless nobody else is left)
+  if (!pool.length) return { chosen: null, empty: true };
+  const max = Math.max(0, ...pool.map((x) => counts[norm(x.name)] || 0));
+  const weighted = pool.map((x) => ({ x, w: max + 1 - (counts[norm(x.name)] || 0) }));   // paid less → more tickets
+  let r = Math.random() * weighted.reduce((a, b) => a + b.w, 0), pick = weighted[0].x;
+  for (const e of weighted) { r -= e.w; if (r <= 0) { pick = e.x; break; } }
+  const chosen = { name: pick.name, id: pick.id, uid: pick.uid || "" };
+  const picks = (same ? (D.picks || []) : []).concat([{ name: pick.name, at: Date.now(), by }]);
+  await ref.set({ gameAt, chosen, picks, at: Date.now(), pool: pool.length, paidBefore: counts[norm(pick.name)] || 0 });
+  // tell the list; the chosen one gets his own message
+  const toks = await playerTokens(list);
+  await sendAll(toks.map((t) => norm(t.name) === norm(pick.name)
+    ? { ...t, title: "🎲 יצא עליך לשלם על המגרש השבוע", body: "אחרי המשחק לחץ באפליקציה ״שילמתי על המגרש״ והדבק את הקישור לביט" }
+    : { ...t, title: "🎲 הגרלת התשלום על המגרש", body: `${redraw ? "הגרלה חוזרת: " : ""}הגורל נפל על ${pick.name}. הוא משלם על המגרש השבוע` }));
+  return { chosen };
+}
+async function autoDrawPayer() {
+  const cfg = await getConfig();
+  if (!cfg.gameAt) return;
+  const now = Date.now();
+  if (now < cfg.gameAt - DRAW_BEFORE_MS || now > cfg.gameAt + 3 * 3600000) return;
+  const d = await db.doc("payDraw/current").get();
+  if (d.exists && d.data().gameAt === cfg.gameAt && d.data().chosen) return;
+  const p = await db.doc("payments/current").get();
+  if (p.exists && p.data().payer) return;             // someone already paid and asked for the money
+  await drawPayer({ by: "auto" });
+}
+exports.redrawPayer = onCall(async (req) => {
+  if (!(await isOrganizer(req))) throw new HttpsError("permission-denied", "organizers only");
+  return drawPayer({ by: "organizer", redraw: !!(req.data && req.data.redraw) });
+});
+
 // auto-open at the scheduled time (checked every minute)
 exports.checkAutoOpen = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Jerusalem" }, async () => {
   await autoCloseMvp().catch((e) => console.error("mvp close", e));
+  await autoDrawPayer().catch((e) => console.error("pay draw", e));
   const cfg = await getConfig();
   const ph = Number(cfg.prioHours) || 0;
   if (cfg.openAt && ph > 0 && !cfg.open && Date.now() >= cfg.openAt - ph * 3600000 && Date.now() < cfg.openAt) {

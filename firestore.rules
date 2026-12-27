@@ -315,6 +315,11 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
     // MVP tally for organizers (counts and who voted, not for whom): written by the server
+    // this week's draw of who pays for the pitch: everyone sees it; only the server draws
+    match /payDraw/{d} {
+      allow read: if true;
+      allow write: if false;
+    }
     // bonus votes from a tied MVP vote: everyone may see who starts with a bonus; only the server writes
     match /state/mvpBonus {
       allow read: if true;
