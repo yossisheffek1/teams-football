@@ -2967,11 +2967,17 @@ function attendanceCard(){
     h("table",{class:"att-t"},
       h("thead",null,h("tr",null,h("th",{class:"tn"},"שחקן"),h("th",null,"נוכחות"),h("th",null,"אחרונים"),h("th",null,""))),
       h("tbody",null,att.map(a=>h("tr",null,
-        h("td",{class:"tn"},h("b",null,a.name),h("small",null,
+        h("td",{class:"tn"+(S.mergeMode?" click":"")+(S.mergeFrom===a.name?" sel":""),onclick:S.mergeMode?()=>{ S.mergeFrom=S.mergeFrom===a.name?null:a.name; render(); }:null},
+          h("b",null,S.mergeMode?`✏️ ${a.name}`:a.name),h("small",null,
           (a.streak>=3?`🔥 ${a.streak} ברצף`:a.missRun>=2?`😴 ${a.missRun} שבועות לא בא`:"")+(a.late?` ⏰${a.late}`:""))),
         h("td",null,h("b",null,`${a.pct}%`),h("small",null,`${a.attended}/${a.weeks}`)),
         h("td",null,h("div",{class:"dots"},a.recent.map(r=>h("i",{class:r==null?"na":r?"y":"n"})))),
-        h("td",null,h("span",{class:"tag "+a.label.c},a.label.t)))))));
+        h("td",null,h("span",{class:"tag "+a.label.c},a.label.t)))))),
+    // a player who signed up under two slightly different names: merge them (or rename) – same tool as the season table
+    S.isAdmin ? mergeBox(att) : null,
+    S.isAdmin ? h("button",{class:"linkbtn",style:"margin-top:8px",onclick:()=>{ S.mergeMode=!S.mergeMode; S.mergeFrom=null; render(); }},
+      S.mergeMode?"✔ סיימתי לערוך שמות":"✏️ איחוד ושינוי שמות (שחקן שמופיע פעמיים)") : null,
+    S.mergeMode && !S.mergeFrom ? h("div",{class:"hint"},"לחץ על השם הלא נכון, ואז בחר את השם הנכון שאליו לאחד.") : null);
 }
 function paymentsHistory(){
   const out=[];
