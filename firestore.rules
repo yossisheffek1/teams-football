@@ -315,6 +315,16 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
     // MVP tally for organizers (counts and who voted, not for whom): written by the server
+    // a regular asks to bring a guest while only regulars can sign up; an organizer approves (adds the guest himself)
+    match /guestRequests/{id} {
+      allow read: if isAdmin() || (request.auth != null && id == request.auth.uid);
+      allow create, update: if request.auth != null && id == request.auth.uid && loginOk()
+        && exists(/databases/$(database)/documents/signups/$(request.auth.uid))
+        && request.resource.data.keys().hasOnly(['name', 'by', 'at'])
+        && validName(request.resource.data)
+        && request.resource.data.by is string && request.resource.data.by.size() <= 40;
+      allow delete: if isAdmin() || (request.auth != null && id == request.auth.uid);
+    }
     // this week's draw of who pays for the pitch: everyone sees it; only the server draws
     match /payDraw/{d} {
       allow read: if true;

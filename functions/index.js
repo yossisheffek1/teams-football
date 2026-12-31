@@ -387,6 +387,21 @@ exports.redrawPayer = onCall(async (req) => {
   return drawPayer({ by: "organizer", redraw: !!(req.data && req.data.redraw) });
 });
 
+// a regular asked to bring a guest while only regulars can sign up: tell the organizers' phones
+exports.onGuestRequest = onDocumentWritten("guestRequests/{id}", async (event) => {
+  const a = event.data.after.exists ? event.data.after.data() : null;
+  if (!a || event.data.before.exists) return;
+  const own = await db.doc("owner/admins").get();
+  const o = own.exists ? own.data() : {};
+  const emails = [o.owner].concat(o.emails || []).filter(Boolean);
+  const devs = await adminDevs();
+  const msgs = [];
+  for (const e of new Set(emails.map((x) => String(x).toLowerCase()))) {
+    for (const t of await deviceTokens(e)) msgs.push({ ...adminTarget(t, devs), title: "➕ בקשה להביא אורח", body: `${a.by} מבקש להביא את ${a.name}. אשר או דחה ברשימה` });
+  }
+  if (msgs.length) await deliver(msgs);
+});
+
 // auto-open at the scheduled time (checked every minute)
 exports.checkAutoOpen = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Jerusalem" }, async () => {
   await autoCloseMvp().catch((e) => console.error("mvp close", e));

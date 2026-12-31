@@ -584,6 +584,7 @@ async function checkAdmin(user){
     if(S.isOwner){
       lsSet("ownerDevice","1");   // this device belongs to the main admin: show him the account switcher
       onSnapshot(query(collection(db,"pushLog"),orderBy("at","desc"),limit(25)), q=>{ S.pushLog=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at); render(); }, e=>console.warn("pushLog",e));
+      onSnapshot(collection(db,"guestRequests"), q=>{ S.guestReqs=q.docs.map(d=>({id:d.id,...d.data()})); render(); }, e=>console.warn("guestRequests",e));
       onSnapshot(collection(db,"loginRequests"), q=>{ S.loginReqs=q.docs.map(d=>({uid:d.id,...d.data()})).filter(x=>x.status==="pending").sort((a,b)=>a.at-b.at); render(); }, e=>console.warn("loginRequests",e));
       onSnapshot(query(collection(db,"loginErrors"),orderBy("at","desc"),limit(40)), q=>{ S.loginErrors=q.docs.map(d=>d.data()).filter(x=>x.at>Date.now()-7*86400000).sort((a,b)=>b.at-a.at); render(); }, ()=>{});
       onSnapshot(collection(db,"tokens"), q=>{ S.tokens=q.docs.filter(d=>d.data().token).map(d=>({uid:d.id, name:d.data().name||"", at:d.data().at})); migrateNames(); render(); }, ()=>{});
@@ -615,6 +616,8 @@ onAuthStateChanged(auth, async user=>{
   // a device the organizer approved while the same phone is logged in elsewhere carries it as a claim
   if(!S.authPhone) S.authPhone = await approvedPhone(user);
   if(S.authPhone && !lsGet("myName")) identifyMe();
+  if(S.guestReqUnsub) S.guestReqUnsub();
+  S.guestReqUnsub=onSnapshot(doc(db,"guestRequests",S.uid), d=>{ S.myGuestReq=d.exists()?d.data():null; render(); }, ()=>{});
   listenMyLoginRequest();
   getDoc(doc(db,"who",user.uid)).then(d=>{ const n=d.exists()&&d.data().name; if(n && n!==lsGet("myName")){ lsSet("myName",n); render(); } }).catch(()=>{});
   if(first){ initPush(); }
@@ -707,6 +710,44 @@ async function selfCancel(){
   const g=myGuest(), batch=writeBatch(db);
   batch.delete(doc(db,"signups",me.id)); if(g) batch.delete(doc(db,"signups",g.id));
   await run(()=>batch.commit(), g?"ההרשמה שלך ושל האורח בוטלה":"ההרשמה בוטלה");
+}
+// ---------- a guest while only regulars can sign up: needs an organizer's OK ----------
+function guestAskBox(){
+  const R=S.myGuestReq;
+  if(R) return h("div",{class:"guest"},
+    h("span",null,`⏳ ביקשת להביא את ${R.name}. מחכה לאישור מנהל.`),
+    h("button",{class:"linkbtn",onclick:()=>run(()=>deleteDoc(doc(db,"guestRequests",S.uid)),"הבקשה בוטלה")},"בטל בקשה"));
+  if(!S.showGuest) return h("button",{class:"linkbtn",onclick:()=>{S.showGuest=true;render();}},"➕ מביא חבר? בקש אישור מהמנהל");
+  const inp=h("input",{id:"guestName",type:"text",placeholder:"שם האורח",autocomplete:"off",onkeydown:e=>{ if(e.key==="Enter") askGuest(e.target.value); }});
+  return h("div",{class:"guest"},
+    h("div",{class:"addrow"},inp,h("button",{class:"btn",onclick:()=>askGuest(inp.value)},"בקש")),
+    h("div",{class:"hint",style:"margin-top:4px"},"עכשיו ההרשמה רק לקבועים, אז אורח נכנס רק באישור מנהל. אחרי האישור הוא נכנס למקום הפנוי הבא."));
+}
+async function askGuest(name){
+  name=clean(name);
+  if(!name){ toast("כתוב את שם האורח"); return; }
+  if(S.signups.some(s=>norm(s.name)===norm(name))){ toast("השם הזה כבר ברשימה"); return; }
+  const me=mySignup(); if(!me) return;
+  if(await run(()=>setDoc(doc(db,"guestRequests",S.uid),{name, by:me.name, at:Date.now()}),"✔ הבקשה נשלחה למנהל")){ S.showGuest=false; render(); }
+}
+// organizers: approve or decline
+function guestRequestsCard(){
+  const L=(S.guestReqs||[]).slice().sort((x,y)=>x.at-y.at); if(!S.isAdmin || !L.length) return null;
+  return h("div",{class:"card"},
+    h("h2",null,"➕ בקשות להביא אורח",h("span",{class:"count"},String(L.length))),
+    h("div",{class:"hint"},"ההרשמה פתוחה כרגע רק לקבועים. אישור מכניס את האורח לרשימה עכשיו, למקום הפנוי הבא."),
+    L.map(r=>h("div",{class:"payrow"},
+      h("span",{class:"pn"},`${r.name}`,h("small",{style:"display:block"},`האורח של ${r.by}`)),
+      h("button",{class:"btn",onclick:()=>approveGuest(r)},"אשר"),
+      h("button",{class:"btn ghost",onclick:()=>run(()=>deleteDoc(doc(db,"guestRequests",r.id)),"הבקשה נדחתה")},"דחה"))));
+}
+async function approveGuest(r){
+  if(S.signups.some(s=>norm(s.name)===norm(r.name))){ await deleteDoc(doc(db,"guestRequests",r.id)).catch(()=>{}); toast("השם הזה כבר ברשימה"); return; }
+  if(!S.signups.some(s=>s.id===r.id)){ await deleteDoc(doc(db,"guestRequests",r.id)).catch(()=>{}); toast(`${r.by} כבר לא ברשימה`); return; }
+  const b=writeBatch(db);
+  b.set(doc(db,"signups",r.id+"_g"),{name:r.name, ts:serverTimestamp(), uid:r.id, guestOf:r.id});
+  b.delete(doc(db,"guestRequests",r.id));
+  await run(()=>b.commit(), `✔ ${r.name} נוסף לרשימה`);
 }
 async function addGuest(name){
   name=clean(name);
@@ -2516,7 +2557,8 @@ function guestBox(){
         if(!S.confirmGuest){ S.confirmGuest=true; render(); setTimeout(()=>{S.confirmGuest=false;render();},4000); return; }
         S.confirmGuest=false; cancelGuest(); }}, S.confirmGuest?"בטוח?":"הסר אורח"));
   }
-  if(!isOpen()) return null;
+  // registration for regulars only: a regular on the list may ask an organizer to let his guest in
+  if(!isOpen()) return isPrioOpen() && mySignup() ? guestAskBox() : null;
   if(!S.showGuest) return h("button",{class:"linkbtn",onclick:()=>{S.showGuest=true;render();}},"➕ מביא חבר? הוסף אורח");
   const inp=h("input",{id:"guestName",type:"text",placeholder:"שם האורח",autocomplete:"off",onkeydown:e=>{ if(e.key==="Enter") addGuest(e.target.value); }});
   return h("div",{class:"guest"},
@@ -2550,6 +2592,7 @@ function viewList(){
     out.push(h("button",{class:"card votecall mvpcall",onclick:()=>{S.tab="teams";render();}},
       h("b",null,"⭐ מי ה-MVP של הערב?"), h("span",null, myMvpVote() ? `הצבעת ל${myMvpVote()} · לחץ לשינוי` : "לחץ כאן כדי להצביע")));
   out.push(myCard());
+  out.push(guestRequestsCard());
   out.push(payDrawCard());
   out.push(prevPayCard());
   out.push(restorePayCard());
